@@ -171,7 +171,7 @@ final class Desk {
             var states = ["showing"]
             if i.text[7] as? Bool ?? true {
                 states.append("sensitive")
-                if edits { states.append("editable"); fields.append(Field(index: me, inPage: pages.contains(me), focused: on, y: i.frame.minY)) }
+                if edits { states.append("editable"); fields.append(Field(index: me, inPage: pages.contains(me), focused: on, password: kind == "password text", y: i.frame.minY)) }
             }
             if on { states.append("focused") }
             if open { states.append("selected") }
@@ -184,7 +184,7 @@ final class Desk {
             elements.append(e)
         }
         var got: J = ["snapshot_id": String(snapshot), "window_id": wid, "accessibility_tree": nodes, "accessibility_tree_truncated": at < waiting.count]
-        if let t = typing(fields, page: !pages.isEmpty, browser: Self.browsers.contains(front?.bundle ?? "")) { got["typing"] = t }
+        if let t = typing(fields, page: !pages.isEmpty, browser: Self.browsers.contains(front?.bundle ?? ""), whole: at >= waiting.count) { got["typing"] = t }
         return got
     }
 

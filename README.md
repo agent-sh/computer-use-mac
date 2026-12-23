@@ -14,7 +14,7 @@ An MCP server that lets an agent see and use the focused window of a Mac. It is 
 | `type_text`, `press_key`, `scroll` | keyboard and wheel |
 | `doctor` | the permissions it has |
 
-A new web page leaves the caret in the address bar. `typing.target` names the page's own field instead, and is left out when the page has several, so the agent chooses from `typing.page_fields`.
+A new web page leaves the caret in the address bar. `typing.target` names the page's own field instead, and is left out when the page has several, so the agent chooses from `typing.page_fields`. It is never the address bar or an unused password field. Fields scrolled out of sight are not listed.
 
 `type_text` refuses password fields. An empty text only checks for one. A click puts the pointer back where it was.
 

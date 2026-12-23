@@ -2,16 +2,18 @@
 ///
 /// A browser puts the caret in its address bar when a page opens, but words to type are meant for the page.
 struct Field {
-    let index: Int, inPage: Bool, focused: Bool, y: Double
+    let index: Int, inPage: Bool, focused: Bool, password: Bool, y: Double
 }
 
-func typing(_ fields: [Field], page: Bool, browser: Bool) -> [String: Any]? {
+/// The address bar is never the target, nor is a password field that is not in use. Fields scrolled out of sight are not known here.
+func typing(_ fields: [Field], page: Bool, browser: Bool, whole: Bool) -> [String: Any]? {
     guard !fields.isEmpty else { return nil }
     // The highest field outside the page. Find bars sit lower.
     let bar = page && browser ? fields.filter { !$0.inPage }.min { $0.y < $1.y }?.index : nil
     let inside = fields.filter(\.inPage).map(\.index), focused = fields.first(where: \.focused)?.index
-    var target = focused ?? (fields.count == 1 ? fields[0].index : nil)
-    if bar != nil, !inside.isEmpty, focused == nil || focused == bar { target = inside.count == 1 ? inside[0] : nil }
+    let open = fields.filter { bar == nil || $0.inPage }
+    let only = whole && open.count == 1 && !open[0].password ? open[0].index : nil
+    let target = focused != nil && focused != bar ? focused : only
     var got: [String: Any] = [:]
     if let target { got["target"] = target }
     if let focused { got["focused"] = focused }
