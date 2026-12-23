@@ -1,0 +1,120 @@
+// Built with Sources/Plan.swift by tests/run.sh.
+import Foundation
+
+var failed = false
+func expect(_ ok: Bool, _ what: String) {
+    print(ok ? "ok  " : "FAIL", what)
+    if !ok { failed = true }
+}
+func why(_ act: () throws -> Any?) -> String? {
+    do { _ = try act(); return nil } catch { return (error as? Refused)?.why }
+}
+func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf8)) as! J }
+
+@main enum Run {
+    static func main() {
+        arguments()
+        windows()
+        screens()
+        actions()
+        scrolling()
+        batches()
+        if failed { exit(1) }
+    }
+
+    static func arguments() {
+        let props: J = ["n": ["type": "integer"], "x": ["type": "number"], "s": ["type": "string"], "b": ["type": "boolean"], "l": ["type": "array"], "button": ["type": "string", "enum": ["left", "right"]]]
+        func bad(_ s: String, needs: [String] = []) -> String? { wrong(json(s), props: props, needs: needs) }
+        expect(bad(#"{"n":2,"x":1.5,"s":"a","b":true,"l":[],"button":"Right"}"#) == nil, "good arguments pass")
+        expect(bad(#"{"n":1.5}"#) == "n must be an integer.", "a fraction is not an integer")
+        expect(bad(#"{"n":true}"#) != nil && bad(#"{"b":1}"#) != nil, "flags and numbers do not mix")
+        expect(bad(#"{"button":"side"}"#) == "button must be left, right.", "an unknown choice is refused")
+        expect(bad(#"{"z":1}"#) == "Unknown argument: z.", "an unknown argument is refused")
+        expect(bad("{}", needs: ["s"]) == "s is missing.", "a missing argument is named")
+    }
+
+    static func windows() {
+        let all: [J] = [
+            ["window_id": 7, "pid": 1, "app_id": "com.example.Notes", "title": "Shopping list"],
+            ["window_id": 8, "pid": 2, "app_id": "com.example.Mail", "title": "Inbox"],
+            ["window_id": 9, "pid": 2, "app_id": "com.example.Mail", "title": "A new list"],
+            ["window_id": 10, "pid": 3, "app_id": "org.other.Notes", "title": "Other"],
+        ]
+        func pick(_ a: J) -> Int? { try? named(a, in: all) }
+        expect(pick(["window_id": 9, "pid": 1]) == 9, "window_id comes first")
+        expect(pick(["pid": 1]) == 7, "a pid with one window names it")
+        expect(why { try named(["pid": 2], in: all) }?.contains("several windows") == true, "a pid with several does not")
+        expect(pick(["app_id": "COM.example.mail"]) == 8 && pick(["app_id": "mail"]) == 8, "an app goes by its id or the end of it")
+        expect(why { try named(["app_id": "notes"], in: all) }?.contains("several apps") == true, "an ending of two apps is refused")
+        expect(why { try named(["app_id": "x.Mail"], in: all) } != nil, "a dotted id is never cut")
+        expect(pick(["title": "LIST"]) == 7 && pick(["window_title": "new"]) == 9, "a part of the title is enough")
+        expect(why { try named(["title": "nothing"], in: all) } != nil, "no match is refused")
+        expect(why { try named([:], in: all) } == nil && pick([:]) == nil, "no name is no window")
+        expect(why { try hold(7, focused: 7) } == nil && why { try hold(nil, focused: 7) } == nil, "input for the focused window goes out")
+        expect(why { try hold(7, focused: 8) }?.contains("Nothing was sent") == true, "input for another window does not")
+        expect(why { try hold(7, focused: nil) }?.contains("Nothing was sent") == true, "nor when nothing is focused")
+    }
+
+    static func screens() {
+        let side = [CGRect(x: 1000, y: 0, width: 1000, height: 800), CGRect(x: 0, y: 100, width: 1000, height: 800), CGRect(x: 0, y: 900, width: 1000, height: 800)]
+        expect(reading(side) == [1, 0, 2], "screens side by side go left to right, then the row below")
+    }
+
+    static func actions() {
+        let own = "Name:Archive\nTarget:0x0\nSelector:(null)", all = ["AXShowMenu", "AXPress", own]
+        expect(all.map(actionName) == ["show menu", "press", "Archive"], "actions have readable names")
+        expect(action(nil, of: all) == "AXPress" && action(nil, of: ["AXRaise"]) == "AXRaise", "press is the default, or else the first")
+        expect(action("show_menu", of: all) == "AXShowMenu" && action("AXShowMenu", of: all) == "AXShowMenu", "an action goes by its name")
+        expect(action("archive", of: all) == own && action("2", of: all) == own, "also one of the app's own, or by its place")
+        expect(action("increment", of: all) == nil && action("3", of: all) == nil && action(nil, of: []) == nil, "what is not offered is not found")
+    }
+
+    static func scrolling() {
+        func far(_ s: String) -> [Double]? { (try? distance(json(s))).map { [$0.dx, $0.dy] } }
+        expect(far(#"{"pixels":-240}"#) == [0, -240], "pixels go down when positive")
+        expect(far(#"{"direction":"Down"}"#) == [0, 500] && far(#"{"direction":"left","pages":-2}"#) == [-1000, 0], "a page is 500 points, whatever its sign")
+        expect(far(#"{"direction":"up","pages":0}"#) == [0, -100], "at least one notch")
+        expect(far("{}") == nil && far(#"{"direction":"up","pixels":1}"#) == nil && far(#"{"direction":"up","pages":101}"#) == nil, "no distance, two of them, or too far are refused")
+    }
+
+    static func batches() {
+        var ran: [String] = [], shots = 0
+        func tool(_ name: String, _ a: J) -> J {
+            ran.append(name + (a["snapshot_id"] as? String ?? ""))
+            switch name {
+            case "get_app_state":
+                shots += 1
+                return ["content": [["type": "image", "data": "\(shots)"] as J], "structuredContent": ["snapshot_id": "\(shots)", "accessibility_tree": [1, 2, 3]] as J]
+            case "refuse": return ["content": [["type": "text", "text": "no"] as J], "isError": true]
+            case "decline": return ["content": [], "structuredContent": ["ok": false, "message": "not offered"] as J]
+            default: return ["content": [], "structuredContent": ["ok": true] as J]
+            }
+        }
+        func go(_ s: String) -> (J, [J]) {
+            ran = []
+            shots = 0
+            return try! batch(json(s), pause: { ran.append("sleep \($0)") }, run: tool)
+        }
+        var (got, images) = go(#"{"steps":[{"tool":"click"},{"sleep_ms":5},{"tool":"refuse"},{"tool":"click"}]}"#)
+        expect(ran == ["click", "sleep 5", "refuse"], "steps run in order and stop at the first error")
+        let results = got["results"] as! [J]
+        expect(got["ok"] as? Bool == false && got["completed_steps"] as? Int == 3 && got["total_steps"] as? Int == 4, "the summary counts them")
+        expect(results.map { $0["action"] as! String } == ["click", "sleep(5ms)", "refuse"] && results[2]["error"] as? String == "no" && results[2]["ok"] as? Bool == false, "each step has its result")
+        (got, _) = go(#"{"steps":[{"tool":"decline"},{"tool":"click"}]}"#)
+        expect(ran == ["decline"] && (got["results"] as! [J])[0]["error"] as? String == "not offered", "ok false stops it too")
+        (got, _) = go(#"{"stop_on_error":false,"steps":[{"tool":"refuse"},{"tool":"click"}]}"#)
+        expect(ran == ["refuse", "click"] && got["ok"] as? Bool == false, "stop_on_error false goes on")
+        (got, images) = go(#"{"steps":[{"tool":"get_app_state"},{"tool":"click","args":{"element_index":1}},{"tool":"press_key"},{"tool":"get_app_state"},{"tool":"click","args":{"element_index":1,"snapshot_id":"9"}},{"tool":"get_app_state"}]}"#)
+        expect(ran == ["get_app_state", "click1", "press_key", "get_app_state", "click9", "get_app_state"], "elements get the latest snapshot unless they name one")
+        let trees = (got["results"] as! [J]).map { $0["result"] as! J }
+        expect(trees[0]["accessibility_tree"] == nil && trees[0]["accessibility_tree_omitted_nodes"] as? Int == 3 && trees[5]["accessibility_tree"] != nil && got["snapshot_id"] as? String == "3", "only the last tree is whole")
+        expect(images.map { $0["data"] as! String } == ["2", "3"], "the last two pictures come along")
+        (got, _) = go(#"{"steps":[{"tool":"run_batch"}]}"#)
+        expect(ran.isEmpty && got["ok"] as? Bool == false, "a batch cannot run a batch")
+        (got, _) = go(#"{"steps":[{"tool":"click","sleep_ms":1}]}"#)
+        expect(ran.isEmpty && got["ok"] as? Bool == false, "a step is a tool or a pause")
+        for s in [#"{"steps":[]}"#, #"{"steps":[1]}"#, #"{"steps":[{"tool":"click"},{"tool":"click","args":"x"}]}"#] {
+            expect(why { try batch(json(s), pause: { _ in }, run: tool) } != nil && ran.isEmpty, "malformed steps run nothing: \(s)")
+        }
+    }
+}

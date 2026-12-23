@@ -1,22 +1,39 @@
 # computer-use-mac
 
-An MCP server that lets an agent see and use the focused window of a Mac. It is the Mac sibling of [computer-use-linux](https://github.com/agent-sh/computer-use-linux), with the same tool names and result shapes, so one client can drive both.
+An MCP server that lets an agent see and use the windows of a Mac. It is the Mac sibling of [computer-use-linux](https://github.com/agent-sh/computer-use-linux), with the same tool names, parameter names and result shapes, so one client can drive both.
 
 ## Tools
 
 | Tool | Does |
 |---|---|
-| `list_windows` | windows on screen, and which one is focused |
-| `get_app_state` | the controls of the focused window and its open menus, and `typing`: the field text belongs in |
-| `screenshot` | a picture of the focused window with its open menus |
-| `click` | an element, or a place on the screen |
-| `perform_action` | press or focus an element without the pointer |
+| `list_windows`, `list_apps` | windows on screen and which one is focused, running apps |
+| `get_app_state` | the controls of a window with their actions, and `typing`: the field text belongs in |
+| `screenshot` | a picture of a window, or of a whole screen when no window is named |
+| `activate_window` | bring a window to the front and give it the focus |
+| `move_window`, `resize_window` | place a window, and tell where it ended up |
+| `click` | an element, or a place on the screen, with `button` and `click_count` |
+| `drag` | from one place to another |
+| `perform_action` | any action an element offers, or focus it, without the pointer |
+| `set_value` | the text of a field or the number of a slider, read back afterwards |
 | `type_text`, `press_key`, `scroll` | keyboard and wheel |
+| `run_batch` | several steps in order, up to the first error |
 | `doctor` | the permissions it has |
+
+A window is named by `window_id`, `pid`, `app_id` or a part of its title (`title`, or `window_title` for the pointer and element tools). It can be read and pictured while other windows cover it. The menus come along only for the focused one.
+
+Input needs the focus. When a call names a window, or an element of one, the focus is checked right before anything goes out. If it is elsewhere, the call is refused and nothing is sent. The server never raises a window by itself: use `activate_window`. `perform_action` and `set_value` do not need the focus.
 
 A new web page leaves the caret in the address bar. `typing.target` names the page's own field instead, and is left out when the page has several, so the agent chooses from `typing.page_fields`. It is never the address bar or an unused password field. Fields scrolled out of sight are not listed.
 
-`type_text` refuses password fields. An empty text only checks for one. A click puts the pointer back where it was.
+`type_text` and `set_value` refuse password fields. An empty text only checks for one. A click or a drag puts the pointer back where it was.
+
+## Differences from Linux
+
+- Places are screen points, not pixels of a full screenshot. `x` in a picture is `bounds.x + x / scale` on the screen. `relative` counts from the corner of the window's picture.
+- `screenshot` returns JPEG unless `format` is `png`, and raises the window only with `raise_window`.
+- `get_app_state` without a window reads the focused one, and adds a picture only with `include_screenshot`.
+- `perform_action` with an action the element does not offer returns `ok` false, not an error.
+- An argument a tool does not know is refused. These are not here: `screenshot_after`, `include_tree`, `delivery`, finding an element by `role`, `name`, `text` or `states`, and the terminal selectors.
 
 ## Build
 
@@ -38,4 +55,4 @@ macOS gives Accessibility and Screen Recording to the app that starts the server
 
 ## Checks
 
-`tests/run.sh` tests the typing rule and talks to the server, reading only.
+`tests/run.sh` tests the rules and the events that input is made of, without sending any, and talks to the server, reading only.

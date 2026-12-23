@@ -3,10 +3,6 @@ import ApplicationServices
 import Carbon.HIToolbox
 import ScreenCaptureKit
 
-typealias J = [String: Any]
-
-struct Refused: Error { let why: String; init(_ why: String) { self.why = why } }
-
 @_silgen_name("_AXUIElementGetWindow")
 func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
 
@@ -20,18 +16,32 @@ func element(_ v: CFTypeRef?) -> AXUIElement? {
     return (v as! AXUIElement)
 }
 
+/// The words in a field. An empty one may have no value at all, which is not the same as no answer.
+func content(of e: AXUIElement) -> String? {
+    var v: CFTypeRef?
+    let got = AXUIElementCopyAttributeValue(e, kAXValueAttribute as CFString, &v)
+    return got == .noValue ? "" : got == .success ? v as? String : nil
+}
+
+func window(_ e: AXUIElement) -> Int? {
+    var id: CGWindowID = 0
+    return _AXUIElementGetWindow(e, &id) == .success ? Int(id) : nil
+}
+
 func box(_ r: CGRect) -> J { ["x": r.minX, "y": r.minY, "width": r.width, "height": r.height] }
 
 /// The windows, what is in one of them, and what it looks like. Requests come one at a time.
 final class Desk {
     /// An app that must never be a target or in a picture, such as the one that shows an overlay for this server.
     private let hidden = ProcessInfo.processInfo.environment["COMPUTER_USE_MAC_HIDE"] ?? ""
-    private var elements: [AXUIElement] = [], snapshot = 0, owner: pid_t = 0, prepared = Set<pid_t>()
+    private var elements: [AXUIElement] = [], snapshot = 0, seen: Int?, prepared = Set<pid_t>()
     private var front: (pid: pid_t, app: String, bundle: String)?
 
     init() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.6) }
 
     // ---- windows
+
+    struct Win { let ax: AXUIElement, id: Int, pid: pid_t, bundle: String, focused: Bool }
 
     /// The app in front. While the hidden one is in front, the app before it still counts.
     private func lead() -> (pid: pid_t, app: String, bundle: String)? {
@@ -61,11 +71,10 @@ final class Desk {
     private func focused(_ pid: pid_t) -> (AXUIElement, Int)? {
         let ax = AXUIElementCreateApplication(pid)
         guard let win = element(attr(ax, kAXFocusedWindowAttribute)) ?? element(attr(ax, kAXMainWindowAttribute)) else { return nil }
-        var id: CGWindowID = 0
-        return _AXUIElementGetWindow(win, &id) == .success ? (win, Int(id)) : nil
+        return window(win).map { (win, $0) }
     }
 
-    func windows() -> J {
+    func windows() -> [J] {
         let lead = lead()
         if let lead { prepare(lead.pid, lead.bundle) }
         let top = lead.flatMap { focused($0.pid) }
@@ -84,15 +93,71 @@ final class Desk {
                 list.insert(["window_id": id, "title": attr(win, kAXTitleAttribute) as? String ?? "", "app": lead.app, "app_id": lead.bundle, "pid": Int(lead.pid), "focused": true, "bounds": box(f)], at: 0)
             }
         }
-        return ["windows": list]
+        return list
     }
 
-    /// The window asked for, if it is the one in use. Other windows cannot take keys or clicks without a surprise.
-    private func current(_ id: Int?) throws -> (AXUIElement, Int) {
-        guard let lead = lead(), let got = focused(lead.pid) else { throw Refused("No window is focused.") }
-        guard id == nil || id == got.1 else { throw Refused("That window is not focused.") }
-        prepare(lead.pid, lead.bundle)
-        owner = lead.pid
+    /// The window that takes keys and clicks at this moment.
+    func focus() -> Int? { lead().flatMap { focused($0.pid) }?.1 }
+
+    /// The window asked for, or the focused one.
+    func find(_ id: Int?) throws -> Win {
+        if let lead = lead(), let (ax, top) = focused(lead.pid), id == nil || id == top {
+            prepare(lead.pid, lead.bundle)
+            return Win(ax: ax, id: top, pid: lead.pid, bundle: lead.bundle, focused: true)
+        }
+        guard let id else { throw Refused("No window is focused.") }
+        guard let w = windows().first(where: { $0["window_id"] as? Int == id }) else { throw Refused("There is no such window.") }
+        let pid = pid_t(w["pid"] as! Int), bundle = w["app_id"] as! String
+        prepare(pid, bundle)
+        let all = attr(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement] ?? []
+        guard let ax = all.first(where: { window($0) == id }) else { throw Refused("The app does not give access to that window.") }
+        return Win(ax: ax, id: id, pid: pid, bundle: bundle, focused: false)
+    }
+
+    func activate(_ id: Int) throws -> J {
+        let win = try find(id), asked = windows().first { $0["window_id"] as? Int == id }
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(win.pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(win.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(win.ax, kAXRaiseAction as CFString)
+        let end = Date().addingTimeInterval(1.5)
+        while focus() != id, Date() < end { usleep(50000) }
+        let now = windows().first { isTrue($0["focused"]) }, exact = now?["window_id"] as? Int == id
+        var focus: J = ["exact_window_focused": exact, "app_focused": now?["pid"] as? Int == Int(win.pid), "backend": "macos", "note": "Read back from the Accessibility API."]
+        focus["requested_window"] = asked
+        focus["focused_window"] = now
+        var got: J = ["ok": exact, "implemented": true, "backend": "macos", "focus": focus]
+        if !exact { got["error"] = "The window did not take the focus." }
+        return got
+    }
+
+    /// Move or resize a window, and tell where it ended up. The app may choose another size than the one asked for.
+    func place(_ id: Int, at p: CGPoint? = nil, size: CGSize? = nil) throws -> J {
+        let win = try find(id), name = (p == nil ? kAXSizeAttribute : kAXPositionAttribute) as CFString
+        var p = p ?? .zero, z = size ?? .zero, can: DarwinBoolean = false
+        let value = size == nil ? AXValueCreate(.cgPoint, &p)! : AXValueCreate(.cgSize, &z)!
+        guard AXUIElementIsAttributeSettable(win.ax, name, &can) == .success, can.boolValue, AXUIElementSetAttributeValue(win.ax, name, value) == .success else {
+            throw Refused("The window does not allow that.")
+        }
+        func there(_ f: CGRect) -> Bool { size == nil ? abs(f.minX - p.x) < 1 && abs(f.minY - p.y) < 1 : abs(f.width - z.width) < 1 && abs(f.height - z.height) < 1 }
+        let end = Date().addingTimeInterval(0.6)
+        while !there(Self.frame(win.ax)), Date() < end { usleep(50000) }
+        let f = Self.frame(win.ax), did = size == nil ? "Moved." : "Resized."
+        var got: J = ["ok": true, "implemented": true, "backend": "macos", "message": there(f) ? did : "The window settled on other bounds than asked for."]
+        if var w = windows().first(where: { $0["window_id"] as? Int == id }) {
+            w["bounds"] = box(f)
+            got["window"] = w
+        }
+        return got
+    }
+
+    func apps() -> J {
+        let all: [J] = DispatchQueue.main.sync { NSWorkspace.shared.runningApplications }.compactMap { app in
+            guard app.activationPolicy == .regular, hidden.isEmpty || app.bundleIdentifier != hidden else { return nil }
+            return ["name": app.localizedName ?? "", "pid": Int(app.processIdentifier), "command": app.executableURL?.path ?? "", "app_id": app.bundleIdentifier ?? ""]
+        }
+        let allowed = AXIsProcessTrusted()
+        var got: J = ["apps": all, "accessible_apps": allowed ? all.map { ["name": $0["name"]!, "pid": $0["pid"]!, "role": "application"] as J } : [J](), "note": "Running apps that have a place in the Dock."]
+        if !allowed { got["accessibility_error"] = "Accessibility is not allowed for the app that started this server." }
         return got
     }
 
@@ -139,15 +204,16 @@ final class Desk {
     }
 
     func state(_ id: Int?) throws -> J {
-        let (win, wid) = try current(id)
+        let win = try find(id)
         elements = []
         snapshot += 1
+        seen = win.id
         var nodes: [J] = [], fields: [Field] = [], pages = Set<Int>()
         // What to read: the element, what it is clipped by, and its nearest listed ancestor.
-        var waiting: [(AXUIElement, CGRect, Int?)] = [(win, Self.frame(win), nil)], at = 0
+        var waiting: [(AXUIElement, CGRect, Int?)] = [(win.ax, Self.frame(win.ax), nil)], at = 0
         let end = Date().addingTimeInterval(0.8)
         // The menu bar comes along, with the items of a menu that is open.
-        if let bar = element(attr(AXUIElementCreateApplication(owner), kAXMenuBarAttribute)) {
+        if win.focused, let bar = element(attr(AXUIElementCreateApplication(win.pid), kAXMenuBarAttribute)) {
             for top in (attr(bar, kAXChildrenAttribute) as? [AXUIElement] ?? []).dropFirst() { waiting.append((top, .infinite, nil)) }
         }
         while at < waiting.count, at < 4000, Date() < end {
@@ -180,11 +246,22 @@ final class Desk {
             var node: J = ["index": me, "role": kind, "name": String(name.prefix(200)), "states": states, "bounds": box(i.frame)]
             if let up { node["parent_index"] = up }
             if edits, kind != "password text" { node["text"] = ["content": String(value.suffix(2000))] }
+            if edits, i.text[7] as? Bool ?? true { node["supports_editable_text"] = true }
+            if ["slider", "spin button"].contains(kind), let n = i.text[4] as? NSNumber { node["value"] = ["current": n.doubleValue] }
             nodes.append(node)
             elements.append(e)
         }
-        var got: J = ["snapshot_id": String(snapshot), "window_id": wid, "accessibility_tree": nodes, "accessibility_tree_truncated": at < waiting.count]
-        if let t = typing(fields, page: !pages.isEmpty, browser: Self.browsers.contains(front?.bundle ?? ""), whole: at >= waiting.count) { got["typing"] = t }
+        // Controls first, then what is mostly there to be read. Each one is a question to the app, so a big window leaves some without.
+        let passive: Set = ["label", "heading", "image", "document web", "table cell"], late = Date().addingTimeInterval(0.3)
+        for quiet in [false, true] {
+            for n in nodes.indices where passive.contains(nodes[n]["role"] as! String) == quiet && Date() < late {
+                let all = Self.actions(elements[n])
+                if !all.isEmpty { nodes[n]["actions"] = all.map(actionName) }
+            }
+        }
+        var got: J = ["snapshot_id": String(snapshot), "window_id": win.id, "accessibility_tree": nodes, "accessibility_tree_truncated": at < waiting.count]
+        got["window_context"] = windows().first { $0["window_id"] as? Int == win.id }
+        if let t = typing(fields, page: !pages.isEmpty, browser: Self.browsers.contains(win.bundle), whole: at >= waiting.count) { got["typing"] = t }
         return got
     }
 
@@ -194,10 +271,55 @@ final class Desk {
         return elements[n]
     }
 
-    func press(_ shot: String?, _ n: Int) throws -> Bool {
+    private static func actions(_ e: AXUIElement) -> [String] {
+        var all: CFArray?
+        return AXUIElementCopyActionNames(e, &all) == .success ? all as? [String] ?? [] : []
+    }
+
+    /// The window this snapshot is of.
+    func home(_ shot: String?) throws -> Int {
+        guard let seen else { throw Refused("There is no snapshot yet. Call get_app_state first.") }
+        guard shot == nil || shot == String(snapshot) else { throw Refused("A later snapshot replaced this one.") }
+        return seen
+    }
+
+    func press(_ shot: String?, _ n: Int) throws -> Bool { Self.perform(try pick(shot, n), kAXPressAction) }
+
+    private static func perform(_ e: AXUIElement, _ name: String) -> Bool {
         // A button that opens a menu answers only after the menu closes, so a late answer is fine.
-        let got = AXUIElementPerformAction(try pick(shot, n), kAXPressAction as CFString)
+        let got = AXUIElementPerformAction(e, name as CFString)
         return got == .success || got == .cannotComplete
+    }
+
+    func act(_ shot: String?, _ n: Int, _ asked: String?) throws -> (Bool, String) {
+        let e = try pick(shot, n), all = Self.actions(e)
+        guard let name = action(asked, of: all) else {
+            return (false, all.isEmpty ? "The element offers no actions." : "The element does not offer that. It offers: \(all.map(actionName).joined(separator: ", ")).")
+        }
+        return Self.perform(e, name) ? (true, "\(actionName(name)) was invoked.") : (false, "\(actionName(name)) failed.")
+    }
+
+    /// Set a value and read it back.
+    func set(_ shot: String?, _ n: Int, _ value: String) throws -> (Bool, String) {
+        let e = try pick(shot, n)
+        var sub: CFTypeRef?, can: DarwinBoolean = false
+        let known = AXUIElementCopyAttributeValue(e, kAXSubroleAttribute as CFString, &sub)
+        guard [.success, .noValue, .attributeUnsupported].contains(known) else { throw Refused("The element does not answer. Nothing was set.") }
+        if sub as? String == kAXSecureTextFieldSubrole { throw Refused("password field") }
+        guard AXUIElementIsAttributeSettable(e, kAXValueAttribute as CFString, &can) == .success, can.boolValue else { throw Refused("The element does not take a value.") }
+        var there: () -> Bool = { content(of: e) == value }, new: CFTypeRef = value as CFString
+        if attr(e, kAXValueAttribute) is NSNumber {
+            guard let n = Double(value), n.isFinite else { throw Refused("The element takes a number.") }
+            new = n as CFNumber
+            there = { (attr(e, kAXValueAttribute) as? NSNumber).map { abs($0.doubleValue - n) <= 1e-6 * max(1, abs(n)) } ?? false }
+        }
+        guard AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, new) == .success else { throw Refused("The element did not take the value.") }
+        let end = Date().addingTimeInterval(0.6)
+        while !there() {
+            if Date() > end { return (false, "The value was sent, but the element now holds something else. Look at it again before another try.") }
+            usleep(50000)
+        }
+        return (true, "The value was set and read back.")
     }
 
     func center(_ shot: String?, _ n: Int) throws -> CGPoint {
@@ -221,34 +343,77 @@ final class Desk {
 
     // ---- pictures
 
-    /// The focused window with its open menus, without the hidden app.
-    func picture(_ id: Int?, _ long: Double, _ quality: Double) throws -> (Data, J) {
-        let (win, _) = try current(id), frame = Self.frame(win), hidden = hidden, pid = Int(owner)
+    struct Shape { let width: Double, height: Double, quality: Int, png: Bool }
+
+    private static func screens() -> [(id: CGDirectDisplayID, frame: CGRect)] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), n: UInt32 = 0
+        CGGetActiveDisplayList(16, &ids, &n)
+        let frames = ids.prefix(Int(n)).map(CGDisplayBounds)
+        return reading(frames).map { (ids[$0], frames[$0]) }
+    }
+
+    /// What a picture of a window shows: its open menus too, while it is focused. Only the part on one screen.
+    private func crop(_ win: Win, _ screens: [(id: CGDirectDisplayID, frame: CGRect)]) throws -> (part: CGRect, screen: CGDirectDisplayID) {
+        let frame = Self.frame(win.ax)
         var area = frame
-        for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [J] ?? [] {
-            guard w[kCGWindowOwnerPID as String] as? Int == pid, let layer = w[kCGWindowLayer as String] as? Int, layer == 0 || layer == 101 || layer == 3,
+        for w in win.focused ? CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [J] ?? [] : [] {
+            guard w[kCGWindowOwnerPID as String] as? Int == Int(win.pid), let layer = w[kCGWindowLayer as String] as? Int, layer == 0 || layer == 101 || layer == 3,
                   let b = w[kCGWindowBounds as String] as? [String: Double] else { continue }
             let f = CGRect(x: b["X"]!, y: b["Y"]!, width: b["Width"]!, height: b["Height"]!)
             if layer != 0 || frame.contains(CGPoint(x: f.midX, y: f.midY)) { area = area.union(f) }
         }
+        func shared(_ r: CGRect) -> CGFloat { let r = r.intersection(area); return r.isNull ? 0 : r.width * r.height }
+        guard let screen = screens.max(by: { shared($0.frame) < shared($1.frame) }) else { throw Refused("There is no display.") }
+        guard shared(screen.frame) > 0 else { throw Refused("The window is off the screen.") }
+        return (win.focused ? area.intersection(screen.frame) : frame, screen.id)
+    }
+
+    func middle(_ id: Int) throws -> CGPoint {
+        let f = Self.frame(try find(id).ax)
+        return CGPoint(x: f.midX, y: f.midY)
+    }
+
+    /// Where the picture of the focused window begins.
+    func corner(_ id: Int) throws -> CGPoint { try crop(try find(id), Self.screens()).part.origin }
+
+    /// A window, also one behind others, or a whole screen. The hidden app is in neither.
+    func picture(_ win: Win?, monitor: Int?, _ shape: Shape) throws -> (J, J) {
+        guard CGPreflightScreenCaptureAccess() else { throw Refused("Screen Recording is not allowed for the app that started this server.") }
+        let screens = Self.screens(), hidden = hidden
+        var facts: J = ["source": "screencapturekit", "cropped_to_window": win != nil], part: CGRect, screen: CGDirectDisplayID
+        if let win {
+            (part, screen) = try crop(win, screens)
+            facts["window_title"] = attr(win.ax, kAXTitleAttribute) as? String ?? ""
+        } else {
+            guard let n = monitor ?? screens.firstIndex(where: { $0.id == CGMainDisplayID() }), screens.indices.contains(n) else { throw Refused("There is no such monitor. There are \(screens.count), counted from 0.") }
+            (screen, part) = screens[n]
+            facts.merge(["monitor": n, "monitor_count": screens.count, "monitor_x": part.minX, "monitor_y": part.minY]) { $1 }
+        }
+        let behind = win.flatMap { $0.focused ? nil : CGWindowID($0.id) }, origin = CGDisplayBounds(screen).origin
         let done = DispatchSemaphore(value: 0)
-        var got: Result<(Data, J), Error> = .failure(Refused("The picture took too long."))
-        Task.detached {
+        var got: Result<(J, J), Error> = .failure(Refused("The picture took too long."))
+        Task.detached { [part, screen, facts] in
             do {
-                let all = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-                func shared(_ s: SCDisplay) -> CGFloat { let r = s.frame.intersection(area); return r.isNull ? 0 : r.width * r.height }
-                guard let screen = all.displays.max(by: { shared($0) < shared($1) }) else { throw Refused("There is no display.") }
-                let part = area.intersection(screen.frame)
-                guard !part.isEmpty else { throw Refused("The window is off the screen.") }
-                let filter = SCContentFilter(display: screen, excludingApplications: all.applications.filter { !hidden.isEmpty && $0.bundleIdentifier == hidden }, exceptingWindows: [])
-                let conf = SCStreamConfiguration(), shrink = min(Double(filter.pointPixelScale), long / max(part.width, part.height))
-                conf.sourceRect = part.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)
-                conf.width = Int(part.width * shrink)
-                conf.height = Int(part.height * shrink)
+                let all = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true), conf = SCStreamConfiguration(), filter: SCContentFilter
+                if let behind {
+                    guard let w = all.windows.first(where: { $0.windowID == behind }) else { throw Refused("The window is off the screen.") }
+                    filter = SCContentFilter(desktopIndependentWindow: w)
+                    conf.ignoreShadowsSingleWindow = true
+                } else {
+                    guard let display = all.displays.first(where: { $0.displayID == screen }) else { throw Refused("There is no display.") }
+                    filter = SCContentFilter(display: display, excludingApplications: all.applications.filter { !hidden.isEmpty && $0.bundleIdentifier == hidden }, exceptingWindows: [])
+                    conf.sourceRect = part.offsetBy(dx: -origin.x, dy: -origin.y)
+                }
+                let shrink = min(Double(filter.pointPixelScale), shape.width / part.width, shape.height / part.height)
+                conf.width = max(1, Int(part.width * shrink))
+                conf.height = max(1, Int(part.height * shrink))
                 conf.showsCursor = false
-                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: conf)
-                guard let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: quality]) else { throw Refused("The picture could not be made.") }
-                got = .success((data, ["width": conf.width, "height": conf.height, "bounds": box(part)]))
+                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: conf), mime = shape.png ? "image/png" : "image/jpeg"
+                guard let data = NSBitmapImageRep(cgImage: image).representation(using: shape.png ? .png : .jpeg, properties: shape.png ? [:] : [.compressionFactor: Double(shape.quality) / 100]) else { throw Refused("The picture could not be made.") }
+                var facts = facts.merging(["mime_type": mime, "format": shape.png ? "png" : "jpeg", "width": conf.width, "height": conf.height, "coordinate_width": part.width, "coordinate_height": part.height,
+                                           "scale": Double(conf.width) / part.width, "bytes": data.count, "bounds": box(part)]) { $1 }
+                if !shape.png { facts["quality"] = shape.quality }
+                got = .success((facts, ["type": "image", "mimeType": mime, "data": data.base64EncodedString()]))
             } catch { got = .failure(error) }
             done.signal()
         }

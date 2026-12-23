@@ -1,6 +1,6 @@
 import AppKit
 
-// computer-use-mac: see and use the focused window of a Mac, over MCP. Tool names and results follow computer-use-linux.
+// computer-use-mac: see and use the windows of a Mac, over MCP. Tool names and results follow computer-use-linux.
 
 let VERSION = "0.1.0"
 let desk = Desk()
@@ -12,56 +12,167 @@ func doctor() -> J {
 
 struct Tool {
     let name: String, about: String, reads: Bool, props: J, needs: [String]
-    let run: (J) throws -> (J, Data?)
+    let run: (J) throws -> (J, [J])
 }
 
 func int(_ a: J, _ k: String) -> Int? { (a[k] as? NSNumber)?.intValue }
 func num(_ a: J, _ k: String) -> Double? { (a[k] as? NSNumber)?.doubleValue }
-func point(_ a: J) -> CGPoint? { num(a, "x").flatMap { x in num(a, "y").map { CGPoint(x: x, y: $0) } } }
+func low(_ a: J, _ k: String) -> String? { (a[k] as? String)?.lowercased() }
 func ready() throws { if !AXIsProcessTrusted() { throw Refused("Accessibility is not allowed for the app that started this server.") } }
 
-let N: J = ["type": "number"], I: J = ["type": "integer"], S: J = ["type": "string"]
-let ELEMENT: J = ["element_index": I, "snapshot_id": S]
-func with(_ a: J, _ b: J) -> J { a.merging(b) { $1 } }
+func target(_ a: J) throws -> Int? { try named(a, in: desk.windows()) }
 
-let tools = [
-    Tool(name: "doctor", about: "Report the macOS permissions this server has.", reads: true, props: [:], needs: []) { _ in (doctor(), nil) },
-    Tool(name: "list_windows", about: "List the windows on screen, front to back, with title, app, bounds in screen points and which one is focused.", reads: true, props: [:], needs: []) { _ in try ready(); return (desk.windows(), nil) },
-    Tool(name: "get_app_state", about: "List the controls of the focused window and its open menus. Pass element_index with the result's snapshot_id to act on one; a later snapshot replaces it. typing.target is the field that text belongs in when none was named: on a web page its own field, never typing.address_bar. It is absent when the page has several, so choose from typing.page_fields.", reads: true, props: ["window_id": I], needs: []) { a in try ready(); return (try desk.state(int(a, "window_id")), nil) },
-    Tool(name: "screenshot", about: "A picture of the focused window with its open menus. A place x, y in it is bounds.x + x * bounds.width / width on the screen, and the same for y.", reads: true, props: ["window_id": I, "max_size": I, "quality": N], needs: []) { a in
-        let (data, facts) = try desk.picture(int(a, "window_id"), num(a, "max_size") ?? 1568, num(a, "quality") ?? 0.8)
-        return (facts, data)
-    },
-    Tool(name: "click", about: "Click an element, or a place in screen points. An element that offers a press action gets it without moving the pointer. The pointer is put back where it was.", reads: false, props: with(ELEMENT, ["x": N, "y": N, "click_count": I]), needs: []) { a in
+/// The window a call is for: the one it names, or the one its element was seen in.
+func meant(_ a: J) throws -> Int? {
+    let named = try target(a)
+    guard a["element_index"] != nil else { return named }
+    let seen = try desk.home(a["snapshot_id"] as? String)
+    if let named, named != seen { throw Refused("The element is in another window. Nothing was sent.") }
+    return seen
+}
+
+/// Call this last before input goes out. The focus may have moved since the call began.
+func hold(_ window: Int?) throws { if window != nil { try hold(window, focused: desk.focus()) } }
+
+func point(_ a: J, _ window: Int?) throws -> CGPoint? {
+    guard a["x"] != nil || a["y"] != nil else { return nil }
+    guard let x = num(a, "x"), let y = num(a, "y") else { throw Refused("Give both x and y.") }
+    guard isTrue(a["relative"]) else { return CGPoint(x: x, y: y) }
+    guard let window else { throw Refused("relative needs a window.") }
+    let corner = try desk.corner(window)
+    return CGPoint(x: corner.x + x, y: corner.y + y)
+}
+
+func shape(_ a: J) -> Desk.Shape {
+    let long = num(a, "max_size") ?? 1568
+    return Desk.Shape(width: max(16, num(a, "max_width") ?? long), height: max(16, num(a, "max_height") ?? long), quality: max(1, min(95, int(a, "quality") ?? 80)), png: low(a, "format") == "png")
+}
+
+func did(_ tool: String, _ message: String, ok: Bool = true, _ more: J = [:]) -> (J, [J]) { (with(["ok": ok, "implemented": true, "action": tool, "message": message], more), []) }
+
+let N: J = ["type": "number"], I: J = ["type": "integer"], S: J = ["type": "string"], B: J = ["type": "boolean"]
+func oneOf(_ all: String...) -> J { ["type": "string", "enum": all] }
+func with(_ a: J, _ b: J) -> J { a.merging(b) { $1 } }
+let ELEMENT: J = ["element_index": I, "snapshot_id": S]
+// A window goes by the first of these that is given. The names differ between tools as they do in computer-use-linux.
+let WINDOW: J = ["window_id": I, "pid": I, "app_id": S, "title": S], ITS_WINDOW: J = ["window_id": I, "pid": I, "app_id": S, "window_title": S]
+let FOCUS = " With a window named, nothing is sent unless it has the focus."
+
+let tools: [Tool] = [
+    Tool(name: "doctor", about: "Report the macOS permissions this server has.", reads: true, props: [:], needs: []) { _ in (doctor(), []) },
+    Tool(name: "list_apps", about: "List the running apps.", reads: true, props: [:], needs: []) { _ in (desk.apps(), []) },
+    Tool(name: "list_windows", about: "List the windows on screen, front to back, with title, app, bounds in screen points and which one is focused.", reads: true, props: [:], needs: []) { _ in try ready(); return (["windows": desk.windows(), "backend": "macos"], []) },
+    Tool(name: "get_app_state", about: "List the controls of a window, or of the focused one with its open menus. Pass element_index with the result's snapshot_id to act on one; a later snapshot replaces it. actions are what perform_action can do with a control. typing.target is the field that text belongs in when none was named: on a web page its own field, never typing.address_bar. It is absent when the page has several, so choose from typing.page_fields. include_screenshot adds a picture.", reads: true, props: with(WINDOW, ["include_screenshot": B]), needs: []) { a in
         try ready()
-        if let n = int(a, "element_index") {
-            let shot = a["snapshot_id"] as? String
-            if try desk.press(shot, n) { return (["ok": true, "how": "press"], nil) }
-            Input.click(try desk.center(shot, n), int(a, "click_count") ?? 1)
-        } else if let p = point(a) { Input.click(p, int(a, "click_count") ?? 1) } else { throw Refused("Give element_index, or x and y.") }
-        return (["ok": true, "how": "pointer"], nil)
+        let id = try target(a)
+        var facts = try desk.state(id), images: [J] = []
+        if isTrue(a["include_screenshot"]) {
+            do {
+                let (about, image) = try desk.picture(try desk.find(facts["window_id"] as? Int), monitor: nil, shape(a))
+                facts["screenshot"] = about
+                images = [image]
+            } catch { facts["screenshot_error"] = (error as? Refused)?.why ?? error.localizedDescription }
+        }
+        return (facts, images)
     },
-    Tool(name: "perform_action", about: "Use an element without the pointer: press it, or focus it. ok is false when the element does not offer that.", reads: false, props: with(ELEMENT, ["action": ["type": "string", "enum": ["press", "focus"]]]), needs: ["element_index"]) { a in
+    Tool(name: "screenshot", about: "A picture of a window, also one behind others, or of a whole screen when no window is named. monitor counts screens from 0 in reading order; without it, the main one. A place x, y in the picture is bounds.x + x / scale on the screen, and the same for y. raise_window brings the window to the front first.", reads: false,
+         props: with(WINDOW, ["full_screen": B, "monitor": I, "raise_window": B, "max_size": I, "max_width": I, "max_height": I, "format": oneOf("jpeg", "png"), "quality": I]), needs: []) { a in
+        guard let id = isTrue(a["full_screen"]) ? nil : try target(a) else {
+            let (facts, image) = try desk.picture(nil, monitor: int(a, "monitor"), shape(a))
+            return (facts, [image])
+        }
         try ready()
-        let n = int(a, "element_index")!, shot = a["snapshot_id"] as? String
-        return (["ok": a["action"] as? String == "focus" ? try desk.focus(shot, n) : try desk.press(shot, n)], nil)
+        guard a["monitor"] == nil else { throw Refused("Give a window or a monitor, not both.") }
+        if isTrue(a["raise_window"]), try !isTrue(desk.activate(id)["ok"]) { throw Refused("The window did not take the focus.") }
+        let (facts, image) = try desk.picture(try desk.find(id), monitor: nil, shape(a))
+        return (facts, [image])
     },
-    Tool(name: "type_text", about: "Type text where the caret is, after focusing element_index if given. Password fields are refused.", reads: false, props: with(ELEMENT, ["text": S]), needs: ["text"]) { a in
+    Tool(name: "activate_window", about: "Bring a window to the front and give it the focus. Name it by window_id, pid, app_id or a part of its title.", reads: false, props: WINDOW, needs: []) { a in
         try ready()
+        guard let id = try target(a) else { throw Refused("Name a window.") }
+        return (try desk.activate(id), [])
+    },
+    Tool(name: "move_window", about: "Move a window's top left corner to a place in screen points. window in the result tells where it is now.", reads: false, props: with(WINDOW, ["x": I, "y": I]), needs: ["x", "y"]) { a in
+        try ready()
+        guard let id = try target(a) else { throw Refused("Name a window.") }
+        return (try desk.place(id, at: CGPoint(x: num(a, "x")!, y: num(a, "y")!)), [])
+    },
+    Tool(name: "resize_window", about: "Resize a window, in points. Its app may keep other limits: window in the result tells its size now.", reads: false, props: with(WINDOW, ["width": I, "height": I]), needs: ["width", "height"]) { a in
+        guard num(a, "width")! > 0, num(a, "height")! > 0 else { throw Refused("width and height must be above 0.") }
+        try ready()
+        guard let id = try target(a) else { throw Refused("Name a window.") }
+        return (try desk.place(id, size: CGSize(width: num(a, "width")!, height: num(a, "height")!)), [])
+    },
+    Tool(name: "click", about: "Click an element, or a place in screen points. relative counts x and y from the corner of the named window's picture. A plain left click on an element that offers a press action uses that, without moving the pointer. The pointer is put back where it was. An element's own window must have the focus." + FOCUS, reads: false,
+         props: with(with(ELEMENT, ITS_WINDOW), ["x": N, "y": N, "relative": B, "button": oneOf("left", "right", "middle"), "click_count": I]), needs: []) { a in
+        try ready()
+        var a = a
+        if a["x"] != nil || a["y"] != nil { a["element_index"] = nil }
+        let window = try meant(a), button = low(a, "button") ?? "left", times = int(a, "click_count") ?? 1, shot = a["snapshot_id"] as? String
+        if let n = int(a, "element_index"), button == "left", times == 1 {
+            try hold(window)
+            if try desk.press(shot, n) { return did("click", "Pressed.", ["how": "press"]) }
+        }
+        guard let p = try point(a, window) ?? int(a, "element_index").map({ try desk.center(shot, $0) }) else { throw Refused("Give element_index, or x and y.") }
+        try hold(window)
+        Input.click(p, button, times)
+        return did("click", "Clicked.", ["how": "pointer"])
+    },
+    Tool(name: "drag", about: "Drag with the left button from one place to another, in screen points. The pointer is put back where it was." + FOCUS, reads: false,
+         props: with(ITS_WINDOW, ["start_x": N, "start_y": N, "end_x": N, "end_y": N]), needs: ["start_x", "start_y", "end_x", "end_y"]) { a in
+        try ready()
+        try hold(target(a))
+        Input.drag(CGPoint(x: num(a, "start_x")!, y: num(a, "start_y")!), CGPoint(x: num(a, "end_x")!, y: num(a, "end_y")!))
+        return did("drag", "Dragged.")
+    },
+    Tool(name: "perform_action", about: "Use an element without the pointer, also in a window that is not focused. action is one of the element's actions, by name or place in the list, or focus. Without it: press, or else the first. ok is false when the element does not offer that.", reads: false, props: with(with(ELEMENT, ITS_WINDOW), ["action": S]), needs: ["element_index"]) { a in
+        try ready()
+        _ = try meant(a)
+        let n = int(a, "element_index")!, shot = a["snapshot_id"] as? String, name = low(a, "action")
+        if name == "focus" || name == "press" {
+            let ok = try name == "focus" ? desk.focus(shot, n) : desk.press(shot, n)
+            return did("perform_action", ok ? "\(name!) was invoked." : "The element did not take \(name!).", ok: ok)
+        }
+        let (ok, message) = try desk.act(shot, n, a["action"] as? String)
+        return did("perform_action", message, ok: ok)
+    },
+    Tool(name: "set_value", about: "Replace the text of a field, or set the number of a slider, and read it back: verified tells whether it holds. Works also in a window that is not focused. Password fields are refused.", reads: false, props: with(with(ELEMENT, ITS_WINDOW), ["value": S]), needs: ["element_index", "value"]) { a in
+        try ready()
+        _ = try meant(a)
+        let (ok, message) = try desk.set(a["snapshot_id"] as? String, int(a, "element_index")!, a["value"] as! String)
+        return did("set_value", message, ok: ok, ["verified": ok])
+    },
+    Tool(name: "type_text", about: "Type text where the caret is, after focusing element_index if given. Password fields are refused. An empty text only checks for one." + FOCUS, reads: false, props: with(with(ELEMENT, WINDOW), ["text": S]), needs: ["text"]) { a in
+        try ready()
+        let window = try meant(a)
+        try hold(window)
         if let n = int(a, "element_index"), try !desk.focus(a["snapshot_id"] as? String, n) { throw Refused("The element did not take the focus.") }
         if desk.secret() { throw Refused("password field") }
+        try hold(window)
         Input.type(a["text"] as! String)
-        return (["ok": true], nil)
+        return did("type_text", "Typed. What the field holds now was not read.")
     },
-    Tool(name: "press_key", about: "Press a key or a combination, such as Return, cmd+s or cmd+shift+t.", reads: false, props: ["key": S], needs: ["key"]) { a in
+    Tool(name: "press_key", about: "Press a key or a combination, such as Return, cmd+s or cmd+shift+t." + FOCUS, reads: false, props: with(WINDOW, ["key": S]), needs: ["key"]) { a in
         try ready()
+        try hold(target(a))
         guard Input.key(a["key"] as! String) else { throw Refused("Unknown key.") }
-        return (["ok": true], nil)
+        return did("press_key", "Pressed.")
     },
-    Tool(name: "scroll", about: "Scroll at a place in screen points. Positive pixels go down.", reads: false, props: ["x": N, "y": N, "pixels": N], needs: ["x", "y", "pixels"]) { a in
+    Tool(name: "scroll", about: "Scroll by direction and pages (1 when left out, 500 points each), or by pixels, where positive goes down. It happens at x, y in screen points, at an element, in the middle of the named window, or where the pointer is." + FOCUS, reads: false,
+         props: with(with(ELEMENT, ITS_WINDOW), ["x": N, "y": N, "relative": B, "direction": oneOf("up", "down", "left", "right"), "pages": N, "pixels": N]), needs: []) { a in
+        let far = try distance(a)
         try ready()
-        Input.scroll(point(a)!, max(-1e6, min(1e6, num(a, "pixels")!)))
-        return (["ok": true], nil)
+        var a = a
+        if a["x"] != nil || a["y"] != nil { a["element_index"] = nil }
+        let window = try meant(a)
+        let place = try point(a, window) ?? int(a, "element_index").map { try desk.center(a["snapshot_id"] as? String, $0) } ?? window.map { try desk.middle($0) }
+        try hold(window)
+        Input.scroll(place, far.dx, far.dy)
+        return did("scroll", "Scrolled.")
+    },
+    Tool(name: "run_batch", about: "Run up to 100 steps strictly in order. A step is a tool with its args, or sleep_ms. It stops at the first step that fails unless stop_on_error is false. Steps with an element_index and no snapshot_id get the latest one unless auto_snapshot_id is false. Returns every step's result and the last 2 pictures.", reads: false,
+         props: ["steps": ["type": "array", "minItems": 1, "maxItems": 100, "items": ["type": "object", "properties": STEP] as J] as J, "delay_ms": I, "stop_on_error": B, "auto_snapshot_id": B], needs: ["steps"]) { a in
+        try batch(a, pause: { usleep(UInt32($0) * 1000) }, run: { call(["name": $0, "arguments": $1]) })
     },
 ]
 
@@ -70,19 +181,19 @@ func send(_ m: J) { FileHandle.standardOutput.write(Data((text(m) + "\n").utf8))
 func failed(_ why: String) -> J { ["content": [["type": "text", "text": why]], "isError": true] }
 
 func call(_ params: J) -> J {
-    let a = params["arguments"] as? J ?? [:]
+    let a = given(params["arguments"] as? J ?? [:])
     guard let tool = tools.first(where: { $0.name == params["name"] as? String }) else { return failed("Unknown tool.") }
-    for (k, v) in a {
-        guard let kind = (tool.props[k] as? J)?["type"] as? String else { return failed("Unknown argument: \(k).") }
-        if kind == "string" ? !(v is String) : !(v is NSNumber) || !(v as! NSNumber).doubleValue.isFinite { return failed("\(k) must be a \(kind).") }
-    }
-    if let k = tool.needs.first(where: { a[$0] == nil }) { return failed("\(k) is missing.") }
+    if let why = wrong(a, props: tool.props, needs: tool.needs) { return failed(why) }
     do {
-        let (facts, image) = try tool.run(a)
-        var content: [J] = [["type": "text", "text": text(facts)]]
-        if let image { content.insert(["type": "image", "mimeType": "image/jpeg", "data": image.base64EncodedString()], at: 0) }
-        return ["content": content, "structuredContent": facts]
-    } catch { return failed((error as? Refused)?.why ?? error.localizedDescription) }
+        let (facts, images) = try tool.run(a)
+        var got: J = ["content": images + [["type": "text", "text": text(facts)]], "structuredContent": facts]
+        // An element that does not offer an action is an answer, not an error.
+        if facts["ok"] as? Bool == false, tool.name != "perform_action" { got["isError"] = true }
+        return got
+    } catch {
+        let why = (error as? Refused)?.why ?? error.localizedDescription
+        return tool.reads ? failed(why) : with(failed(why), ["structuredContent": ["ok": false, "implemented": true, "action": tool.name, "message": why, "error": why] as J])
+    }
 }
 
 func serve() {

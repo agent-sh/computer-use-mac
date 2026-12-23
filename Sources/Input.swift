@@ -4,6 +4,8 @@ import Carbon.HIToolbox
 /// Keys, text, clicks and wheel. Every event carries `mark`, so an app that watches the person's own input can tell the two apart.
 enum Input {
     static let mark: Int64 = 0x46_52_45_45
+    /// Where events go. Tests put their own here.
+    static var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
     private static let source: CGEventSource? = {
         let s = CGEventSource(stateID: .privateState)
         s?.userData = mark
@@ -34,7 +36,7 @@ enum Input {
             guard let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down) else { return }
             e.flags = flags
             if let text { let u = Array(text.utf16); e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u) }
-            e.post(tap: .cghidEventTap)
+            post(e)
         }
     }
 
@@ -54,11 +56,11 @@ enum Input {
         }
     }
 
-    private static func mouse(_ kind: CGEventType, _ p: CGPoint, _ clicks: Int64 = 0) {
-        guard let e = CGEvent(mouseEventSource: source, mouseType: kind, mouseCursorPosition: p, mouseButton: .left) else { return }
+    private static func mouse(_ kind: CGEventType, _ p: CGPoint, _ clicks: Int64 = 0, _ button: CGMouseButton = .left) {
+        guard let e = CGEvent(mouseEventSource: source, mouseType: kind, mouseCursorPosition: p, mouseButton: button) else { return }
         e.setIntegerValueField(.mouseEventClickState, value: clicks)
         e.flags = []
-        e.post(tap: .cghidEventTap)
+        post(e)
     }
 
     /// Borrow the pointer for an instant and put it back where the person left it.
@@ -71,27 +73,49 @@ enum Input {
         mouse(.mouseMoved, home)
     }
 
-    static func click(_ p: CGPoint, _ times: Int) {
+    static func click(_ p: CGPoint, _ button: String, _ times: Int) {
+        let (down, up, which): (CGEventType, CGEventType, CGMouseButton) = switch button {
+        case "right": (.rightMouseDown, .rightMouseUp, .right)
+        case "middle": (.otherMouseDown, .otherMouseUp, .center)
+        default: (.leftMouseDown, .leftMouseUp, .left)
+        }
         borrow(p) {
-            for i in 1...max(1, min(times, 3)) {
-                mouse(.leftMouseDown, p, Int64(i))
+            for i in 1...max(1, min(times, 10)) {
+                mouse(down, p, Int64(i), which)
                 usleep(12000)
-                mouse(.leftMouseUp, p, Int64(i))
+                mouse(up, p, Int64(i), which)
                 usleep(12000)
             }
         }
     }
 
-    static func scroll(_ p: CGPoint, _ dy: Double) {
+    static func drag(_ from: CGPoint, _ to: CGPoint) {
+        borrow(from) {
+            mouse(.leftMouseDown, from, 1)
+            usleep(60000)
+            let steps = 24
+            for i in 1...steps {
+                let part = Double(i) / Double(steps)
+                mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part), 1)
+                usleep(10000)
+            }
+            usleep(80000)  // what is under the pointer gets a moment to take the drop
+            mouse(.leftMouseUp, to, 1)
+        }
+    }
+
+    /// Positive goes right and down. Without a place, where the pointer is.
+    static func scroll(_ place: CGPoint?, _ dx: Double, _ dy: Double) {
+        guard let p = place ?? CGEvent(source: nil)?.location else { return }
         borrow(p) {
             let steps = 18
             for i in 0..<steps {
                 // Quick at first, gentle at the end.
                 let part = Double(2 * (steps - i) - 1) / Double(steps * steps)
-                guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: Int32(-dy * part), wheel2: 0, wheel3: 0) else { return }
+                guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(-dy * part), wheel2: Int32(-dx * part), wheel3: 0) else { return }
                 e.location = p
                 e.flags = []
-                e.post(tap: .cghidEventTap)
+                post(e)
                 usleep(12000)
             }
         }

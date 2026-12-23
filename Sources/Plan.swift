@@ -1,0 +1,173 @@
+import CoreGraphics
+import Foundation
+
+// What a call means, decided without touching the desktop, so tests/plan_test.swift can check it anywhere.
+
+typealias J = [String: Any]
+
+struct Refused: Error { let why: String; init(_ why: String) { self.why = why } }
+
+func isTrue(_ v: Any?) -> Bool { v as? Bool == true }
+
+// ---- arguments
+
+private func fits(_ v: Any, _ kind: String) -> Bool {
+    let flag = CFGetTypeID(v as CFTypeRef) == CFBooleanGetTypeID()
+    switch kind {
+    case "string": return v is String
+    case "boolean": return flag
+    case "array": return v is [Any]
+    case "object": return v is J
+    default:
+        guard !flag, let n = (v as? NSNumber)?.doubleValue, n.isFinite else { return false }
+        return kind == "number" || (n == n.rounded() && abs(n) < 1e15)
+    }
+}
+
+/// Null is the same as left out.
+func given(_ a: J) -> J { a.filter { !($0.value is NSNull) } }
+
+/// Why these arguments cannot be used, if so.
+func wrong(_ a: J, props: J, needs: [String]) -> String? {
+    for (k, v) in a {
+        guard let prop = props[k] as? J, let kind = prop["type"] as? String else { return "Unknown argument: \(k)." }
+        if !fits(v, kind) { return "\(k) must be \("aio".contains(kind.first!) ? "an" : "a") \(kind)." }
+        if let all = prop["enum"] as? [String], !all.contains((v as! String).lowercased()) { return "\(k) must be \(all.joined(separator: ", "))." }
+    }
+    return needs.first { a[$0] == nil }.map { "\($0) is missing." }
+}
+
+// ---- windows
+
+/// The window a call names by window_id, pid, app_id or title, in that order, or nil when it names none.
+func named(_ a: J, in list: @autoclosure () -> [J]) throws -> Int? {
+    if let id = a["window_id"] as? Int { return id }
+    guard ["pid", "app_id", "title", "window_title"].contains(where: { a[$0] != nil }) else { return nil }
+    let windows = list()
+    func first(_ what: String, _ fits: (J) -> Bool) throws -> Int {
+        guard let w = windows.first(where: fits) else { throw Refused("No window matches \(what).") }
+        return w["window_id"] as! Int
+    }
+    if let pid = a["pid"] as? Int {
+        guard windows.filter({ $0["pid"] as? Int == pid }).count < 2 else { throw Refused("pid \(pid) has several windows. Use window_id.") }
+        return try first("pid \(pid)") { $0["pid"] as? Int == pid }
+    }
+    if let app = (a["app_id"] as? String)?.lowercased() {
+        let all = Set(windows.compactMap { ($0["app_id"] as? String)?.lowercased() })
+        if all.contains(app) { return try first("app_id \(app)") { ($0["app_id"] as? String)?.lowercased() == app } }
+        let ends = app.contains(".") ? [] : all.filter { $0.split(separator: ".").last.map(String.init) == app }
+        guard ends.count < 2 else { throw Refused("app_id \(app) matches several apps. Use the full app_id.") }
+        return try first("app_id \(app)") { ends.contains(($0["app_id"] as? String ?? "").lowercased()) }
+    }
+    if let title = (a["title"] ?? a["window_title"]) as? String {
+        guard !title.isEmpty else { throw Refused("The title is empty.") }
+        return try first("the title") { ($0["title"] as? String ?? "").range(of: title, options: .caseInsensitive) != nil }
+    }
+    return nil
+}
+
+/// Input for a window goes out only while that window has the focus.
+func hold(_ meant: Int?, focused: Int?) throws {
+    if let meant, meant != focused { throw Refused("That window is not focused. Nothing was sent. Use activate_window first.") }
+}
+
+/// Screens in reading order: rows from top to bottom, each from left to right.
+func reading(_ frames: [CGRect]) -> [Int] {
+    var rows: [(end: CGFloat, items: [Int])] = []
+    for i in frames.indices.sorted(by: { frames[$0].minY < frames[$1].minY }) {
+        if let last = rows.last, frames[i].minY < last.end {
+            rows[rows.count - 1] = (max(last.end, frames[i].maxY), last.items + [i])
+        } else { rows.append((frames[i].maxY, [i])) }
+    }
+    return rows.flatMap { $0.items.sorted { frames[$0].minX < frames[$1].minX } }
+}
+
+// ---- actions
+
+/// "AXShowMenu" is "show menu". An app's own action goes by the name the app gave it.
+func actionName(_ raw: String) -> String {
+    if raw.hasPrefix("Name:") { return String(raw.dropFirst(5).prefix { !$0.isNewline }) }
+    guard raw.hasPrefix("AX") else { return raw }
+    return raw.dropFirst(2).reduce(into: "") { $0 += ($1.isUppercase && !$0.isEmpty ? " " : "") + $1.lowercased() }
+}
+
+/// The action asked for by name or by its place in the list. Without one: press, or else the first.
+func action(_ asked: String?, of all: [String]) -> String? {
+    guard let asked else { return all.contains("AXPress") ? "AXPress" : all.first }
+    if let n = Int(asked) { return all.indices.contains(n) ? all[n] : nil }
+    func plain(_ s: String) -> String { s.lowercased().filter { !" _-".contains($0) } }
+    return all.first { [plain($0), plain(actionName($0))].contains(plain(asked)) }
+}
+
+// ---- scrolling
+
+/// How far to scroll, in points right and down. A page is five notches of 100 points.
+func distance(_ a: J) throws -> (dx: Double, dy: Double) {
+    let pixels = (a["pixels"] as? NSNumber)?.doubleValue, way = (a["direction"] as? String)?.lowercased()
+    if let pixels {
+        guard way == nil, a["pages"] == nil else { throw Refused("Give pixels, or direction and pages, not both.") }
+        return (0, max(-1e6, min(1e6, pixels)))
+    }
+    guard let way else { throw Refused("Give direction, or pixels.") }
+    let pages = abs((a["pages"] as? NSNumber)?.doubleValue ?? 1)
+    guard pages <= 100 else { throw Refused("pages must be at most 100.") }
+    let far = max(1, (pages * 5).rounded()) * 100
+    return ["up": (0, -far), "down": (0, far), "left": (-far, 0), "right": (far, 0)][way]!
+}
+
+// ---- batches
+
+let STEP: J = ["tool": ["type": "string"], "args": ["type": "object"], "sleep_ms": ["type": "integer"]]
+
+/// Run steps strictly in order and stop at the first that fails. `run` answers like tools/call does.
+func batch(_ a: J, pause: (Int) -> Void, run: (String, J) -> J) throws -> (J, [J]) {
+    guard let steps = (a["steps"] as? [J])?.map(given), (1...100).contains(steps.count) else { throw Refused("steps must be 1 to 100 objects.") }
+    for (i, s) in steps.enumerated() {
+        if let why = wrong(s, props: STEP, needs: []) { throw Refused("Step \(i): \(why) Nothing was run.") }
+    }
+    let delay = max(0, min(a["delay_ms"] as? Int ?? 0, 5000)), stops = a["stop_on_error"] as? Bool ?? true, passes = a["auto_snapshot_id"] as? Bool ?? true
+    let began = Date()
+    var results: [J] = [], images: [J] = [], latest: String?, allOK = true
+    for (i, s) in steps.enumerated() {
+        let tool = s["tool"] as? String ?? "", ms = s["sleep_ms"] as? Int
+        if tool.isEmpty, let ms {
+            let ms = max(0, min(ms, 30000))
+            pause(ms)
+            results.append(["step": i, "action": "sleep(\(ms)ms)", "ok": true])
+            continue
+        }
+        var step: J = ["step": i, "action": tool.isEmpty ? "invalid" : tool], why: String?
+        if tool.isEmpty { why = "step must set either tool or sleep_ms" }
+        else if ms != nil { why = "step cannot set both tool and sleep_ms" }
+        else if tool == "run_batch" { why = "run_batch is not callable from run_batch" }
+        else {
+            var args = s["args"] as? J ?? [:]
+            if passes, let latest, args["element_index"] != nil, args["snapshot_id"] == nil { args["snapshot_id"] = latest }
+            let got = run(tool, args), facts = got["structuredContent"] as? J, content = got["content"] as? [J] ?? []
+            latest = facts?["snapshot_id"] as? String ?? latest
+            images += content.filter { $0["type"] as? String == "image" }
+            step["result"] = facts
+            if isTrue(got["isError"]) || facts?["ok"] as? Bool == false {
+                why = facts?["error"] as? String ?? facts?["message"] as? String ?? content.compactMap { $0["text"] as? String }.first ?? "failed"
+            }
+        }
+        step["ok"] = why == nil
+        step["error"] = why
+        results.append(step)
+        if why != nil {
+            allOK = false
+            if stops { break }
+        }
+        if delay > 0, i + 1 < steps.count { pause(delay) }
+    }
+    // A tree that a later step replaced cannot be acted on any more, so only its size is told.
+    for i in results.indices {
+        guard var facts = results[i]["result"] as? J, let tree = facts["accessibility_tree"] as? [Any], facts["snapshot_id"] as? String != latest else { continue }
+        facts["accessibility_tree"] = nil
+        facts["accessibility_tree_omitted_nodes"] = tree.count
+        results[i]["result"] = facts
+    }
+    var got: J = ["ok": allOK, "completed_steps": results.count, "total_steps": steps.count, "elapsed_ms": Int(Date().timeIntervalSince(began) * 1000), "results": results]
+    got["snapshot_id"] = latest
+    return (got, images.suffix(2))
+}
