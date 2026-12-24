@@ -23,7 +23,7 @@ A window is named by `window_id`, `pid`, `app_id` or a part of its title (`title
 
 Input needs the focus. When a call names a window, or an element of one, the focus is checked right before anything goes out. If it is elsewhere, the call is refused and nothing is sent. The server never raises a window by itself: use `activate_window`. `perform_action` and `set_value` do not need the focus.
 
-A new web page leaves the caret in the address bar. `typing.target` names the page's own field instead, and is left out when the page has several, so the agent chooses from `typing.page_fields`. It is never the address bar or an unused password field. A browser window that shows no page has no `target`, because the address bar cannot be told then. Fields scrolled out of sight are listed only with `visible_only`.
+A new web page leaves the caret in the address bar. `typing.target` names the page's own field instead, and is left out when the page has several, so the agent chooses from `typing.page_fields`. It is never the address bar or an unused password field. A browser window that shows no page has no `target`, because the address bar cannot be told then. Fields scrolled out of sight are listed only with `visible_only`, and are the `target` only while they have the focus.
 
 `visible_only` makes `get_app_state` ask the browser for the page's controls and headings on screen and for all its text fields, instead of walking the page. It is much faster on a long page. The page's text is left to the screenshot.
 

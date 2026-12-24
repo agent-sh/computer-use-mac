@@ -36,7 +36,13 @@ try:
     shown = {n["name"] for n in tree if "showing" in n["states"]}
     print("    ", [(n["role"], n["name"], n["states"], n.get("parent_index")) for n in tree if n["role"] not in ("link", "button", "heading")])
     check({"Top", "Search", "link 1", "button 1", "Part 1"} <= shown, "what is on screen is there")
-    check("Inner" in shown, "also inside a frame")
+    check({"Tab one", "Tab two", "Red", "Copy", "Ruler", "Folder"} <= shown, "tabs, options, menus and trees too")
+    inner = next((n for n in tree if n["name"] == "Inner"), {})
+    check(inner.get("parent_index", 0) != 0 and tree[inner["parent_index"]]["role"] == "document web", "and what is in a frame, below its own page")
+    listed = {n["name"] for n in all_["accessibility_tree"] if n["role"] not in ("label", "image", "document web")}
+    check(listed <= shown, f"nothing on screen is missing {listed - shown}")
+    typing = {k: tree[v]["name"] for k, v in seen["typing"].items() if k == "target"}
+    check(typing == {"target": "Search"}, f"words go to the field on screen {typing}")
     check("link 1400" not in names, "what is out of sight is not")
     check({"Comment", "Editor", "Secret"} <= set(names) and not {"Comment", "Editor", "Secret"} & shown, "but its text fields are, and say so")
     check(len(names) == len({(n["role"], n["name"], json.dumps(n["bounds"])) for n in tree}), "nothing is listed twice")

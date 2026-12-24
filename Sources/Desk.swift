@@ -203,7 +203,7 @@ final class Desk {
         return ""
     }
 
-    private static let controls = ["AXControlSearchKey", "AXButtonSearchKey", "AXLinkSearchKey", "AXCheckBoxSearchKey", "AXRadioGroupSearchKey", "AXHeadingSearchKey"]
+    private static let prose: Set = ["AXStaticText", "AXImage"]
     private static let most = 2000
 
     /// The elements of these kinds in a web page, in its order. The browser looks them up at once, however long the page is. Nil when it cannot.
@@ -222,15 +222,21 @@ final class Desk {
         seen = win.id
         var nodes: [J] = [], fields: [Field] = [], pages = Set<Int>()
         // What to read: the element, what it is clipped by, its nearest listed ancestor, and whether a search in the page found it.
-        var waiting: [(AXUIElement, CGRect, Int?, Bool)] = [(win.ax, Self.frame(win.ax), nil, false)], at = 0, found = Set<AXUIElement>(), whole = true
+        var waiting: [(AXUIElement, CGRect, Int?, Bool)] = [(win.ax, Self.frame(win.ax), nil, false)], at = 0, found = Set<AXUIElement>(), owner: [AXUIElement: Int] = [:], options = Set<AXUIElement>(), whole = true
         let end = Date().addingTimeInterval(0.8)
         // The menu bar comes along, with the items of a menu that is open.
         if win.focused, let bar = element(attr(AXUIElementCreateApplication(win.pid), kAXMenuBarAttribute)) {
             for top in (attr(bar, kAXChildrenAttribute) as? [AXUIElement] ?? []).dropFirst() { waiting.append((top, .infinite, nil, false)) }
         }
         while at < waiting.count, at < 4000, Date() < end {
-            let (e, clip, up, searched) = waiting[at]
+            let (e, clip, above, searched) = waiting[at], up = owner[e] ?? above
             at += 1
+            // Most of what a page shows is text and boxes. Its role alone tells, which is a quicker question.
+            if searched, let role = attr(e, kAXRoleAttribute) as? String, Self.roles[role] == nil || Self.prose.contains(role) {
+                // The options of a list box are texts too. Lists that are only read have a subrole.
+                if role == "AXList", attr(e, kAXSubroleAttribute) as? String ?? "" == "" { options.formUnion(attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? []) }
+                if !options.contains(e) { continue }
+            }
             guard let i = item(e) else { continue }
             let role = i.text[0] as? String ?? "", sub = i.text[1] as? String ?? ""
             let empty = i.frame.width <= 0 || i.frame.height <= 0
@@ -238,14 +244,17 @@ final class Desk {
             if !shown, !searched { continue }  // scrolled out of sight, with everything in it
             let kind = empty ? nil : Self.subroles[sub] ?? Self.roles[role], me = kind == nil ? up : elements.count
             let open = i.text[9] as? Bool == true
-            if visibleOnly, role == "AXWebArea", let me, let seen = Self.search(e, Self.controls, visible: true), let fields = Self.search(e, ["AXTextFieldSearchKey"], visible: false) {
-                // A frame can be a page of its own, which this search does not enter.
-                let frames = Self.search(e, ["AXFrameSearchKey"], visible: true) ?? []
-                whole = whole && max(seen.count, fields.count, frames.count) < Self.most
-                waiting += (seen + fields).filter { found.insert($0).inserted }.map { ($0, clip, me, true) }
-                waiting += frames.filter { found.insert($0).inserted }.map { ($0, clip, me, false) }
+            if visibleOnly, role == "AXWebArea", let me, let seen = Self.search(e, ["AXAnyTypeSearchKey"], visible: true), let fields = Self.search(e, ["AXTextFieldSearchKey"], visible: false) {
+                // The search enters a frame, or stops at it when the frame is a process of its own. That one is walked down to its page.
+                let frames = Self.search(e, ["AXFrameSearchKey"], visible: true)
+                whole = whole && frames != nil && max(seen.count, fields.count) < Self.most
+                let doors = Set(frames ?? [])
+                for one in seen + (frames ?? []) + fields where one != e {
+                    owner[one] = me  // a page inside this one comes later and takes its own
+                    if found.insert(one).inserted { waiting.append((one, clip, me, !doors.contains(one))) }
+                }
             } else if searched ? ["AXPopUpButton", "AXMenuButton", "AXComboBox"].contains(role) : role == "AXMenuBarItem" || role == "AXMenuItem" ? open : true {
-                waiting += i.children.map { ($0, role == "AXMenuBarItem" ? .infinite : clip, me, false) }
+                waiting += i.children.filter { !visibleOnly || found.insert($0).inserted }.map { ($0, role == "AXMenuBarItem" ? .infinite : clip, me, false) }
             }
             guard let kind, let me else { continue }
             if kind == "document web" || up.map(pages.contains) == true { pages.insert(me) }
@@ -256,7 +265,7 @@ final class Desk {
             var states = shown ? ["showing"] : []
             if i.text[7] as? Bool ?? true {
                 states.append("sensitive")
-                if edits { states.append("editable"); fields.append(Field(index: me, inPage: pages.contains(me), focused: on, password: kind == "password text", y: i.frame.minY)) }
+                if edits { states.append("editable"); fields.append(Field(index: me, inPage: pages.contains(me), focused: on, password: kind == "password text", y: i.frame.minY, shown: shown)) }
             }
             if on { states.append("focused") }
             if open { states.append("selected") }
