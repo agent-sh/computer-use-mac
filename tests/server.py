@@ -40,6 +40,12 @@ check(call("nothing").get("isError"), "an unknown tool is an error")
 check(call("click", element_index=0, snapshot_id="old").get("isError"), "an old snapshot is refused")
 
 
+gone = subprocess.Popen([sys.argv[1], "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+gone.stdout.close()
+print(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}), file=gone.stdin, flush=True)
+check(gone.wait(5) == 0, "it ends quietly when nobody reads its answers")
+
+
 def refused(what, name, **args):
     got = call(name, **args)
     check(got.get("isError") and what in got["content"][0]["text"], f"{name} {args} is refused: {got['content'][0]['text']}")

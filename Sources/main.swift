@@ -177,7 +177,8 @@ let tools: [Tool] = [
 ]
 
 func text(_ v: Any) -> String { String(data: (try? JSONSerialization.data(withJSONObject: v)) ?? Data("{}".utf8), encoding: .utf8)! }
-func send(_ m: J) { FileHandle.standardOutput.write(Data((text(m) + "\n").utf8)) }
+/// Once the client is gone nobody reads the answer, so the server ends too.
+func send(_ m: J) { do { try FileHandle.standardOutput.write(contentsOf: Data((text(m) + "\n").utf8)) } catch { exit(0) } }
 func failed(_ why: String) -> J { ["content": [["type": "text", "text": why]], "isError": true] }
 
 func call(_ params: J) -> J {
