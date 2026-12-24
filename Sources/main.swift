@@ -2,7 +2,7 @@ import AppKit
 
 // computer-use-mac: see and use the windows of a Mac, over MCP. Tool names and results follow computer-use-linux.
 
-let VERSION = "0.1.0"
+let VERSION = "0.2.0"
 let desk = Desk()
 
 func doctor() -> J {
@@ -62,10 +62,10 @@ let tools: [Tool] = [
     Tool(name: "doctor", about: "Report the macOS permissions this server has.", reads: true, props: [:], needs: []) { _ in (doctor(), []) },
     Tool(name: "list_apps", about: "List the running apps.", reads: true, props: [:], needs: []) { _ in (desk.apps(), []) },
     Tool(name: "list_windows", about: "List the windows on screen, front to back, with title, app, bounds in screen points and which one is focused.", reads: true, props: [:], needs: []) { _ in try ready(); return (["windows": desk.windows(), "backend": "macos"], []) },
-    Tool(name: "get_app_state", about: "List the controls of a window, or of the focused one with its open menus. Pass element_index with the result's snapshot_id to act on one; a later snapshot replaces it. actions are what perform_action can do with a control. typing.target is the field that text belongs in when none was named: on a web page its own field, never typing.address_bar. It is absent when the page has several, so choose from typing.page_fields. include_screenshot adds a picture.", reads: true, props: with(WINDOW, ["include_screenshot": B]), needs: []) { a in
+    Tool(name: "get_app_state", about: "List the controls of a window, or of the focused one with its open menus. Pass element_index with the result's snapshot_id to act on one; a later snapshot replaces it. actions are what perform_action can do with a control. typing.target is the field that text belongs in when none was named: on a web page its own field, never typing.address_bar. It is absent when the page has several, so choose from typing.page_fields. include_screenshot adds a picture. visible_only=true reads, of a web page, only the controls and headings on screen and all its text fields, which is much faster on a long page; its text is left to the screenshot.", reads: true, props: with(WINDOW, ["include_screenshot": B, "visible_only": B]), needs: []) { a in
         try ready()
         let id = try target(a)
-        var facts = try desk.state(id), images: [J] = []
+        var facts = try desk.state(id, visibleOnly: isTrue(a["visible_only"])), images: [J] = []
         if isTrue(a["include_screenshot"]) {
             do {
                 let (about, image) = try desk.picture(try desk.find(facts["window_id"] as? Int), monitor: nil, shape(a))

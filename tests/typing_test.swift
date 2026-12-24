@@ -18,6 +18,8 @@ var failed = false
         expect(typing([f(0, false, 40), f(1, false, 95, true), f(2, true, 300)], page: true, browser: true, whole: true), 1, 0, "a find bar is not the address bar")
         expect(typing([f(0, false, 40, true), f(1, true, 200)], page: true, browser: false, whole: true), 0, nil, "other apps have no address bar")
         expect(typing([f(0, false, 40, true)], page: true, browser: true, whole: true), nil, 0, "the address bar is never the target")
+        expect(typing([f(0, false, 40, true)], page: false, browser: true, whole: true), nil, nil, "a browser without a page names no target")
+        expect(typing([f(0, false, 40, true)], page: false, browser: false, whole: true), 0, nil, "another app without a page does")
         expect(typing([f(0, false, 40, true), f(1, true, 200)], page: true, browser: true, whole: false), nil, 0, "an unread rest leaves the choice open")
         expect(typing([f(0, false, 40, true), f(1, true, 200, password: true)], page: true, browser: true, whole: true), nil, 0, "nor is an unused password field")
         if failed { exit(1) }

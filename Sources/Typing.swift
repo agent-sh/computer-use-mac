@@ -5,7 +5,8 @@ struct Field {
     let index: Int, inPage: Bool, focused: Bool, password: Bool, y: Double
 }
 
-/// The address bar is never the target, nor is a password field that is not in use. Fields scrolled out of sight are not known here.
+/// The address bar is never the target, nor is a password field that is not in use.
+/// It is told by the page below it, so a browser that shows no page has no target.
 func typing(_ fields: [Field], page: Bool, browser: Bool, whole: Bool) -> [String: Any]? {
     guard !fields.isEmpty else { return nil }
     // The highest field outside the page. Find bars sit lower.
@@ -13,7 +14,7 @@ func typing(_ fields: [Field], page: Bool, browser: Bool, whole: Bool) -> [Strin
     let inside = fields.filter(\.inPage).map(\.index), focused = fields.first(where: \.focused)?.index
     let open = fields.filter { bar == nil || $0.inPage }
     let only = whole && open.count == 1 && !open[0].password ? open[0].index : nil
-    let target = focused != nil && focused != bar ? focused : only
+    let target = browser && !page ? nil : focused != nil && focused != bar ? focused : only
     var got: [String: Any] = [:]
     if let target { got["target"] = target }
     if let focused { got["focused"] = focused }

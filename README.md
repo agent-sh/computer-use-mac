@@ -23,7 +23,9 @@ A window is named by `window_id`, `pid`, `app_id` or a part of its title (`title
 
 Input needs the focus. When a call names a window, or an element of one, the focus is checked right before anything goes out. If it is elsewhere, the call is refused and nothing is sent. The server never raises a window by itself: use `activate_window`. `perform_action` and `set_value` do not need the focus.
 
-A new web page leaves the caret in the address bar. `typing.target` names the page's own field instead, and is left out when the page has several, so the agent chooses from `typing.page_fields`. It is never the address bar or an unused password field. Fields scrolled out of sight are not listed.
+A new web page leaves the caret in the address bar. `typing.target` names the page's own field instead, and is left out when the page has several, so the agent chooses from `typing.page_fields`. It is never the address bar or an unused password field. A browser window that shows no page has no `target`, because the address bar cannot be told then. Fields scrolled out of sight are listed only with `visible_only`.
+
+`visible_only` makes `get_app_state` ask the browser for the page's controls and headings on screen and for all its text fields, instead of walking the page. It is much faster on a long page. The page's text is left to the screenshot.
 
 `type_text` and `set_value` refuse password fields. An empty text only checks for one. A click or a drag puts the pointer back where it was.
 
@@ -32,6 +34,7 @@ A new web page leaves the caret in the address bar. `typing.target` names the pa
 - Places are screen points, not pixels of a full screenshot. `x` in a picture is `bounds.x + x / scale` on the screen. `relative` counts from the corner of the window's picture.
 - `screenshot` returns JPEG unless `format` is `png`, and raises the window only with `raise_window`.
 - `get_app_state` without a window reads the focused one, and adds a picture only with `include_screenshot`.
+- Browsers and Electron apps are always asked for their pages, so there is no `wake_page`.
 - `perform_action` with an action the element does not offer returns `ok` false, not an error.
 - An argument a tool does not know is refused. These are not here: `screenshot_after`, `include_tree`, `delivery`, finding an element by `role`, `name`, `text` or `states`, and the terminal selectors.
 

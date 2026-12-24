@@ -203,30 +203,49 @@ final class Desk {
         return ""
     }
 
-    func state(_ id: Int?) throws -> J {
+    private static let controls = ["AXControlSearchKey", "AXButtonSearchKey", "AXLinkSearchKey", "AXCheckBoxSearchKey", "AXRadioGroupSearchKey", "AXHeadingSearchKey"]
+    private static let most = 2000
+
+    /// The elements of these kinds in a web page, in its order. The browser looks them up at once, however long the page is. Nil when it cannot.
+    private static func search(_ page: AXUIElement, _ kinds: [String], visible: Bool) -> [AXUIElement]? {
+        let what: J = ["AXSearchKey": kinds, "AXDirection": "AXDirectionNext", "AXResultsLimit": most, "AXVisibleOnly": visible, "AXImmediateDescendantsOnly": false]
+        var got: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, what as CFDictionary, &got) == .success else { return nil }
+        return got as? [AXUIElement]
+    }
+
+    /// With `visibleOnly`, a web page is asked for its controls and headings on screen and for all its text fields, instead of being walked.
+    func state(_ id: Int?, visibleOnly: Bool = false) throws -> J {
         let win = try find(id)
         elements = []
         snapshot += 1
         seen = win.id
         var nodes: [J] = [], fields: [Field] = [], pages = Set<Int>()
-        // What to read: the element, what it is clipped by, and its nearest listed ancestor.
-        var waiting: [(AXUIElement, CGRect, Int?)] = [(win.ax, Self.frame(win.ax), nil)], at = 0
+        // What to read: the element, what it is clipped by, its nearest listed ancestor, and whether a search in the page found it.
+        var waiting: [(AXUIElement, CGRect, Int?, Bool)] = [(win.ax, Self.frame(win.ax), nil, false)], at = 0, found = Set<AXUIElement>(), whole = true
         let end = Date().addingTimeInterval(0.8)
         // The menu bar comes along, with the items of a menu that is open.
         if win.focused, let bar = element(attr(AXUIElementCreateApplication(win.pid), kAXMenuBarAttribute)) {
-            for top in (attr(bar, kAXChildrenAttribute) as? [AXUIElement] ?? []).dropFirst() { waiting.append((top, .infinite, nil)) }
+            for top in (attr(bar, kAXChildrenAttribute) as? [AXUIElement] ?? []).dropFirst() { waiting.append((top, .infinite, nil, false)) }
         }
         while at < waiting.count, at < 4000, Date() < end {
-            let (e, clip, up) = waiting[at]
+            let (e, clip, up, searched) = waiting[at]
             at += 1
             guard let i = item(e) else { continue }
             let role = i.text[0] as? String ?? "", sub = i.text[1] as? String ?? ""
             let empty = i.frame.width <= 0 || i.frame.height <= 0
-            if !empty, !clip.isInfinite, !i.frame.intersects(clip) { continue }  // scrolled out of sight, with everything in it
+            let shown = empty || clip.isInfinite || i.frame.intersects(clip)
+            if !shown, !searched { continue }  // scrolled out of sight, with everything in it
             let kind = empty ? nil : Self.subroles[sub] ?? Self.roles[role], me = kind == nil ? up : elements.count
             let open = i.text[9] as? Bool == true
-            if role == "AXMenuBarItem" || role == "AXMenuItem" ? open : true {
-                waiting += i.children.map { ($0, role == "AXMenuBarItem" ? .infinite : clip, me) }
+            if visibleOnly, role == "AXWebArea", let me, let seen = Self.search(e, Self.controls, visible: true), let fields = Self.search(e, ["AXTextFieldSearchKey"], visible: false) {
+                // A frame can be a page of its own, which this search does not enter.
+                let frames = Self.search(e, ["AXFrameSearchKey"], visible: true) ?? []
+                whole = whole && max(seen.count, fields.count, frames.count) < Self.most
+                waiting += (seen + fields).filter { found.insert($0).inserted }.map { ($0, clip, me, true) }
+                waiting += frames.filter { found.insert($0).inserted }.map { ($0, clip, me, false) }
+            } else if searched ? ["AXPopUpButton", "AXMenuButton", "AXComboBox"].contains(role) : role == "AXMenuBarItem" || role == "AXMenuItem" ? open : true {
+                waiting += i.children.map { ($0, role == "AXMenuBarItem" ? .infinite : clip, me, false) }
             }
             guard let kind, let me else { continue }
             if kind == "document web" || up.map(pages.contains) == true { pages.insert(me) }
@@ -234,7 +253,7 @@ final class Desk {
             var name = [i.text[2], i.text[3]].compactMap { $0 as? String }.first { !$0.isEmpty } ?? Self.buttons[sub] ?? ""
             if name.isEmpty, kind != "document web" { name = kind == "label" || kind == "heading" ? value : edits ? i.text[11] as? String ?? "" : words(e) }
             let on = i.text[8] as? Bool == true
-            var states = ["showing"]
+            var states = shown ? ["showing"] : []
             if i.text[7] as? Bool ?? true {
                 states.append("sensitive")
                 if edits { states.append("editable"); fields.append(Field(index: me, inPage: pages.contains(me), focused: on, password: kind == "password text", y: i.frame.minY)) }
@@ -252,6 +271,7 @@ final class Desk {
             elements.append(e)
         }
         // Controls first, then what is mostly there to be read. Each one is a question to the app, so a big window leaves some without.
+        whole = whole && at >= waiting.count
         let passive: Set = ["label", "heading", "image", "document web", "table cell"], late = Date().addingTimeInterval(0.3)
         for quiet in [false, true] {
             for n in nodes.indices where passive.contains(nodes[n]["role"] as! String) == quiet && Date() < late {
@@ -259,9 +279,9 @@ final class Desk {
                 if !all.isEmpty { nodes[n]["actions"] = all.map(actionName) }
             }
         }
-        var got: J = ["snapshot_id": String(snapshot), "window_id": win.id, "accessibility_tree": nodes, "accessibility_tree_truncated": at < waiting.count]
+        var got: J = ["snapshot_id": String(snapshot), "window_id": win.id, "accessibility_tree": nodes, "accessibility_tree_truncated": !whole]
         got["window_context"] = windows().first { $0["window_id"] as? Int == win.id }
-        if let t = typing(fields, page: !pages.isEmpty, browser: Self.browsers.contains(win.bundle), whole: at >= waiting.count) { got["typing"] = t }
+        if let t = typing(fields, page: !pages.isEmpty, browser: Self.browsers.contains(win.bundle), whole: whole) { got["typing"] = t }
         return got
     }
 
