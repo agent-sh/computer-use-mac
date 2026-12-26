@@ -121,7 +121,7 @@ let asked = Input.layout
         for (name, chords) in [
             ("US", same), ("Hebrew", same), ("Arabic", same), ("Russian", same), ("DVORAK-QWERTYCMD", same.dropLast() + [("c", kVK_ANSI_I, false)]),
             ("Dvorak", [("cmd+c", kVK_ANSI_I, false), ("ctrl+c", kVK_ANSI_I, false), ("cmd+1", kVK_ANSI_1, false)]), ("Dvorak-Left", [("cmd+1", kVK_ANSI_Equal, false)]),
-            ("French", [("cmd+q", kVK_ANSI_A, false), ("ctrl+a", kVK_ANSI_Q, false), ("cmd+m", kVK_ANSI_Semicolon, false), ("cmd+.", kVK_ANSI_Comma, true), ("1", kVK_ANSI_1, true), ("shift+1", kVK_ANSI_1, true), ("cmd+1", kVK_ANSI_1, false), ("ctrl+1", kVK_ANSI_1, false), ("cmd+shift+4", kVK_ANSI_4, true)]),
+            ("French", [("cmd+q", kVK_ANSI_A, false), ("ctrl+a", kVK_ANSI_Q, false), ("cmd+m", kVK_ANSI_Semicolon, false), ("cmd+.", kVK_ANSI_Comma, true), ("1", kVK_ANSI_1, true), ("shift+1", kVK_ANSI_1, true), ("cmd+1", kVK_ANSI_1, false), ("ctrl+1", kVK_ANSI_1, false), ("alt+1", kVK_ANSI_1, false), ("cmd+shift+4", kVK_ANSI_4, true)]),
             ("2SetHangul", plus), ("Estonian", plus), ("InuttitutNunavik", plus), ("Brazilian-ABNT2", [("cmd+/", kVK_JIS_Underscore, false)]),
             ("German", [("cmd+y", kVK_ANSI_Z, false), ("cmd+-", kVK_ANSI_Slash, false), ("cmd+/", kVK_ANSI_7, true), ("cmd+shift+z", kVK_ANSI_Y, true), ("cmd+\u{F6}", kVK_ANSI_Semicolon, false)]),
         ] as [(String, [(String, Int, Bool)])] {

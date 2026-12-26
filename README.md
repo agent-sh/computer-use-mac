@@ -23,7 +23,7 @@ A window is named by `window_id`, `pid`, `app_id` or a part of its title (`title
 
 Input needs the focus. When a call names a window, or an element of one, the focus is checked right before anything goes out. If it is elsewhere, the call is refused and nothing is sent. The server never raises a window by itself: use `activate_window`. `perform_action` and `set_value` do not need the focus.
 
-`press_key` goes by characters: `cmd+a` is cmd and the key that gives `a` on the keyboard layout in use, and `+` takes shift where it needs to. A number with cmd or ctrl is its number key alone, also on layouts where numbers take shift. Layouts without Latin letters give them while cmd or ctrl is held, as they do for a person. A sign that the layout does not have is refused when another key's shortcut would go out in its place.
+`press_key` goes by characters: `cmd+a` is cmd and the key that gives `a` on the keyboard layout in use, and `+` takes shift where it needs to. A number with cmd, ctrl or option is its number key alone, also on layouts where numbers take shift. Layouts without Latin letters give them while cmd or ctrl is held, as they do for a person. A sign that the layout does not have is refused when another key's shortcut would go out in its place.
 
 A new web page leaves the caret in the address bar. `typing.target` names the page's own field instead, and is left out when the page has several, so the agent chooses from `typing.page_fields`. It is never the address bar or an unused password field. A browser window that shows no page has no `target`, because the address bar cannot be told then. Fields scrolled out of sight are listed only with `visible_only`, and are the `target` only while they have the focus.
 
