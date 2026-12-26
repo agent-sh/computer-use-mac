@@ -463,13 +463,7 @@ final class Desk {
     /// What a picture of a window shows: its open menus too, while it is focused. Only the part on one screen.
     private func crop(_ win: Win, _ screens: [(id: CGDirectDisplayID, frame: CGRect)]) throws -> (part: CGRect, screen: CGDirectDisplayID) {
         let frame = Self.frame(win.ax)
-        var area = frame
-        for w in win.focused ? CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [J] ?? [] : [] {
-            guard w[kCGWindowOwnerPID as String] as? Int == Int(win.pid), let layer = w[kCGWindowLayer as String] as? Int, layer == 0 || layer == 101 || layer == 3,
-                  let b = w[kCGWindowBounds as String] as? [String: Double] else { continue }
-            let f = CGRect(x: b["X"]!, y: b["Y"]!, width: b["Width"]!, height: b["Height"]!)
-            if layer != 0 || frame.contains(CGPoint(x: f.midX, y: f.midY)) { area = area.union(f) }
-        }
+        let area = win.focused ? pictured(frame, id: win.id, pid: Int(win.pid), in: CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [J] ?? []) : frame
         func shared(_ r: CGRect) -> CGFloat { let r = r.intersection(area); return r.isNull ? 0 : r.width * r.height }
         guard let screen = screens.max(by: { shared($0.frame) < shared($1.frame) }) else { throw Refused("There is no display.") }
         guard shared(screen.frame) > 0 else { throw Refused("The window is off the screen.") }

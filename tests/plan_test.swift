@@ -1,4 +1,5 @@
 // Built with Sources/Plan.swift by tests/run.sh.
+import CoreGraphics
 import Foundation
 
 var failed = false
@@ -30,6 +31,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         places()
         scrolling()
         requests()
+        pictures()
         batches()
         answers()
         if failed { exit(1) }
@@ -179,6 +181,17 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         let began = Date()
         Inbox().pause(50)
         expect((0.05..<2).contains(Date().timeIntervalSince(began)), "a pause that nobody ends is as long as asked")
+    }
+
+    static func pictures() {
+        func shown(_ id: Int, _ layer: Int, _ x: Double, _ y: Double, _ width: Double, _ height: Double, pid: Int = 1) -> J {
+            [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowBounds as String: ["X": x, "Y": y, "Width": width, "Height": height]]
+        }
+        let frame = CGRect(x: 100, y: 100, width: 600, height: 400), it = shown(5, 0, 100, 100, 600, 400)
+        func area(_ list: J...) -> CGRect { pictured(frame, id: 5, pid: 1, in: list) }
+        expect(area(shown(8, 0, 0, 0, 900, 900, pid: 2), it) == frame, "a picture of a window leaves other apps out")
+        expect(area(shown(7, 101, 650, 450, 100, 200), shown(6, 0, 200, 300, 400, 250), it) == CGRect(x: 100, y: 100, width: 650, height: 550), "its sheets and open menus come along")
+        expect(area(it, shown(4, 0, 60, 60, 600, 400)) == frame, "another window of the app behind it does not")
     }
 
     static func batches() {

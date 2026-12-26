@@ -66,6 +66,19 @@ func named(_ a: J, in list: @autoclosure () -> [J]) throws -> Int? {
     return nil
 }
 
+/// What a picture of the focused window takes in: the window with its sheets and its app's open menus. `list` is the system's, front to back,
+/// and those are in front of the window. What comes after it is behind it.
+func pictured(_ frame: CGRect, id: Int, pid: Int, in list: [J]) -> CGRect {
+    var area = frame
+    for w in list.prefix(while: { $0[kCGWindowNumber as String] as? Int != id }) {
+        guard w[kCGWindowOwnerPID as String] as? Int == pid, let layer = w[kCGWindowLayer as String] as? Int, layer == 0 || layer == 101 || layer == 3,
+              let b = w[kCGWindowBounds as String] as? [String: Double] else { continue }
+        let f = CGRect(x: b["X"]!, y: b["Y"]!, width: b["Width"]!, height: b["Height"]!)
+        if layer != 0 || frame.contains(CGPoint(x: f.midX, y: f.midY)) { area = area.union(f) }
+    }
+    return area
+}
+
 /// Input for a window goes out only while that window has the focus, and none while the hidden app has it.
 func hold(_ meant: Int?, focused: Int?, hidden: Bool = false) throws {
     if hidden { throw Refused("An app that is never a target has the focus. Nothing was sent. Use activate_window first.") }
