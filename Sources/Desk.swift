@@ -6,6 +6,16 @@ import ScreenCaptureKit
 @_silgen_name("_AXUIElementGetWindow")
 func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
 
+@_silgen_name("CGSMainConnectionID")
+func CGSMainConnectionID() -> Int32
+
+/// The window a click at `place` hits, of all windows when `window` is 0 and `order` is 1.
+/// NSWindow.windowNumber(at:belowWindowWithWindowNumber:) asks the same, but only in a process with an NSApplication.
+/// Inside another app's bundle that would make this server a second app with the same name.
+@_silgen_name("CGSFindWindowAndOwner")
+func CGSFindWindowAndOwner(_ connection: Int32, _ window: Int32, _ order: Int32, _ options: Int32, _ place: UnsafePointer<CGPoint>, _ inside: UnsafeMutablePointer<CGPoint>,
+                           _ found: UnsafeMutablePointer<CGWindowID>, _ owner: UnsafeMutablePointer<Int32>) -> CGError
+
 func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
     var v: CFTypeRef?
     return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
@@ -112,6 +122,17 @@ final class Desk {
     func focus() -> (window: Int?, hidden: Bool) {
         let now = inFront()
         return (now.hidden ? nil : now.lead.flatMap { focused($0.pid) }?.1, now.hidden)
+    }
+
+    /// Refuse places where a click would hit the hidden app, whose windows no picture shows.
+    func avoidHidden(at places: [CGPoint]) throws { try avoid(hidden, at: places, owner: owner) }
+
+    /// The app whose window a click at this place hits. The window server passes over windows that let clicks through.
+    private func owner(_ p: CGPoint) -> String? {
+        var p = p, inside = CGPoint.zero, id: CGWindowID = 0, connection: Int32 = 0
+        guard CGSFindWindowAndOwner(CGSMainConnectionID(), 0, 1, 0, &p, &inside, &id, &connection) == .success, id != 0,
+              let w = (CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [J])?.first, let pid = w[kCGWindowOwnerPID as String] as? Int else { return nil }
+        return NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier
     }
 
     /// An app that is still busy with many words answers late. That is not a lost focus, so give it up to 3 seconds.

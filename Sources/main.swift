@@ -39,6 +39,12 @@ func hold(_ window: Int?, keys: Bool = false) throws {
     try hold(window, focused: now.window, hidden: now.hidden)
 }
 
+/// The same for the pointer, which acts on whatever window lies at its place.
+func hold(_ window: Int?, at places: [CGPoint]) throws {
+    try desk.avoidHidden(at: places)
+    try hold(window)
+}
+
 func point(_ a: J, _ window: Int?) throws -> CGPoint? {
     guard a["x"] != nil || a["y"] != nil else { return nil }
     guard let x = num(a, "x"), let y = num(a, "y") else { throw Refused("Give both x and y.") }
@@ -119,15 +125,16 @@ let tools: [Tool] = [
             if try desk.press(shot, n) { return did("click", "Pressed.", ["how": "press"]) }
         }
         guard let p = try point(a, window) ?? int(a, "element_index").map({ try desk.center(shot, $0) }) else { throw Refused("Give element_index, or x and y.") }
-        try hold(window)
+        try hold(window, at: [p])
         Input.click(p, button, times)
         return did("click", "Clicked.", ["how": "pointer"])
     },
     Tool(name: "drag", about: "Drag with the left button from one place to another, in screen points. The pointer is put back where it was." + FOCUS, reads: false,
          props: with(ITS_WINDOW, ["start_x": N, "start_y": N, "end_x": N, "end_y": N]), needs: ["start_x", "start_y", "end_x", "end_y"]) { a in
         try ready()
-        try hold(target(a))
-        Input.drag(CGPoint(x: num(a, "start_x")!, y: num(a, "start_y")!), CGPoint(x: num(a, "end_x")!, y: num(a, "end_y")!))
+        let from = CGPoint(x: num(a, "start_x")!, y: num(a, "start_y")!), to = CGPoint(x: num(a, "end_x")!, y: num(a, "end_y")!)
+        try hold(target(a), at: [from, to])
+        Input.drag(from, to)
         return did("drag", "Dragged.")
     },
     Tool(name: "perform_action", about: "Use an element without the pointer, also in a window that is not focused. action is one of the element's actions, by name or place in the list, or focus. Without it: press, or else the first. ok is false when the element does not offer that.", reads: false, props: with(with(ELEMENT, ITS_WINDOW), ["action": S]), needs: ["element_index"]) { a in
@@ -175,8 +182,8 @@ let tools: [Tool] = [
         var a = a
         if a["x"] != nil || a["y"] != nil { a["element_index"] = nil }
         let window = try meant(a)
-        let place = try point(a, window) ?? int(a, "element_index").map { try desk.center(a["snapshot_id"] as? String, $0) } ?? window.map { try desk.middle($0) }
-        try hold(window)
+        let place = try point(a, window) ?? int(a, "element_index").map { try desk.center(a["snapshot_id"] as? String, $0) } ?? window.map { try desk.middle($0) } ?? CGEvent(source: nil)?.location
+        try hold(window, at: [place].compactMap { $0 })
         Input.scroll(place, far.dx, far.dy)
         return did("scroll", "Scrolled.")
     },

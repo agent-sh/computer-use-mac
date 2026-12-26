@@ -83,6 +83,11 @@ func leading(_ now: App?, before: App?, hidden: String) -> App? {
 /// Would keys go to the hidden app? `keys` is the app that takes them, if known. A panel can take them while another app is in front.
 func taken(front: String?, keys: String?, hidden: String) -> Bool { !hidden.isEmpty && (front == hidden || keys == hidden) }
 
+/// The pointer acts on whatever window lies at its place, so it goes nowhere the hidden app would take it. `owner` tells whose window a click hits.
+func avoid(_ hidden: String, at places: [CGPoint], owner: (CGPoint) -> String?) throws {
+    if !hidden.isEmpty, places.contains(where: { owner($0) == hidden }) { throw Refused("A window of an app that is never a target lies there. Nothing was sent.") }
+}
+
 /// Why typing ended after `typed` characters. A call that sent nothing keeps its own words.
 func cut(_ typed: Int, of all: Int, _ why: String) -> String {
     if typed == 0 { return why }

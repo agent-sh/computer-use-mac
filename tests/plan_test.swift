@@ -17,6 +17,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         windows()
         typed()
         hidden()
+        covered()
         screens()
         actions()
         scrolling()
@@ -75,6 +76,13 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         for meant in [7, nil] {
             expect(why { try hold(meant, focused: nil, hidden: true) }?.contains("Nothing was sent") == true, "then no keys go out, \(meant == nil ? "also when no window is named" : "whatever window they are for")")
         }
+    }
+
+    static func covered() {
+        let mine = CGRect(x: 100, y: 100, width: 50, height: 50), at = CGPoint(x: 120, y: 120), beside = CGPoint(x: 200, y: 120)
+        func refused(_ hidden: String, _ places: CGPoint...) -> Bool { why { try avoid(hidden, at: places) { mine.contains($0) ? "com.example.Own" : nil } }?.contains("Nothing was sent") == true }
+        expect(refused("com.example.Own", at) && refused("com.example.Own", beside, at), "the pointer does not go where the hidden app has a window, nor drag there")
+        expect(!refused("com.example.Own", beside) && !refused("com.example.Other", at) && !refused("", at), "it goes everywhere else")
     }
 
     static func screens() {
