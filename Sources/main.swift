@@ -167,7 +167,8 @@ let tools: [Tool] = [
         try ready()
         // Without a name the text is for the window that has the focus now, so typing stops when that one loses it.
         // An app that is busy, or has no window, does not tell which one that is. Then typing stops when the app loses the focus.
-        let named = try meant(a), start = desk.focus(), window = named ?? start.window
+        let named = try meant(a), start = desk.focus()
+        var window = named ?? start.window
         try hold(window, keys: true, app: start.app)
         if let n = int(a, "element_index"), try !desk.focus(a["snapshot_id"] as? String, n) { throw Refused("The element did not take the focus.") }
         let text = a["text"] as! String
@@ -176,6 +177,7 @@ let tools: [Tool] = [
             do {
                 if desk.secret() { throw Refused("password field") }
                 try hold(window, keys: true, app: start.app)
+                if window == nil, case let now = desk.focus(), now.app == start.app { window = now.window }  // from here on it is known
             } catch let no as Refused { throw Refused(cut(typed, of: text.count, no.why)) }
         }
         return did("type_text", "Typed. What the field holds now was not read.")
