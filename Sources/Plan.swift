@@ -202,8 +202,9 @@ func distance(_ a: J) throws -> (dx: Double, dy: Double) {
 
 /// Where the pointer goes for an element: the middle of the part that shows, or nil when none does.
 /// `clip` is what it can show in, such as its window. Of a part that lies across two screens the bigger one counts.
-func aim(at f: CGRect, in clip: CGRect, on screens: [CGRect] = [.infinite]) -> CGPoint? {
-    let parts = screens.map { f.intersection(clip).intersection($0) }.filter { $0.width >= 1 && $0.height >= 1 }
+/// Chrome gives an element out of sight a strip of one point at the edge of the page, so a part thinner than `least` does not count.
+func aim(at f: CGRect, in clip: CGRect, on screens: [CGRect] = [.infinite], least: CGFloat = 2) -> CGPoint? {
+    let parts = screens.map { f.intersection(clip).intersection($0) }.filter { $0.width >= least && $0.height >= least }
     return parts.max { $0.width * $0.height < $1.width * $1.height }.map { CGPoint(x: $0.midX, y: $0.midY) }
 }
 

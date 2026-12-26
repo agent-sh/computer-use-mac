@@ -149,6 +149,9 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(aim(at: CGRect(x: 100, y: -3000, width: 600, height: 5600), in: window).map(window.contains) == true, "in a text longer than its window, to a place inside the window")
         expect(aim(at: CGRect(x: 200, y: 900, width: 100, height: 20), in: window) == nil, "and nowhere for an element scrolled out of sight")
         expect(aim(at: CGRect(x: 100, y: 100, width: 0, height: 20), in: window) == nil && aim(at: window, in: .null) == nil, "nor for one without a size, or in a view that is gone")
+        let strip = CGRect(x: 200, y: 499, width: 100, height: 1)
+        expect(aim(at: strip, in: window) == nil, "nor for the strip of one point that Chrome leaves at the edge for an element out of sight")
+        expect(aim(at: strip, in: window, least: 1) == CGPoint(x: 250, y: 499.5), "unless the caller knows that the element is that thin")
         let screens = [CGRect(x: 0, y: 0, width: 400, height: 800), CGRect(x: 400, y: 0, width: 1000, height: 800)]
         expect(aim(at: CGRect(x: 300, y: 0, width: 500, height: 100), in: .infinite, on: screens) == CGPoint(x: 600, y: 50), "of two screens the one with the bigger part counts")
         expect(aim(at: CGRect(x: -500, y: 0, width: 600, height: 100), in: .infinite, on: screens) == CGPoint(x: 50, y: 50), "a part beyond the edge does not count")

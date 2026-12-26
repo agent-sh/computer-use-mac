@@ -419,10 +419,13 @@ final class Desk {
     /// Where the pointer goes for an element. One that is out of sight is scrolled into view first, and `moved` tells so.
     func center(_ shot: String?, _ n: Int) throws -> (place: CGPoint, moved: Bool) {
         let e = try pick(shot, n), screens = Self.screens().map(\.frame), window = menus.contains(n) ? nil : around  // a menu lies outside its window
-        func place() -> CGPoint? { aim(at: Self.frame(e), in: window.map { Self.clip(e, in: $0) } ?? .infinite, on: screens) }
+        func place(least: CGFloat = 2) -> CGPoint? { aim(at: Self.frame(e), in: window.map { Self.clip(e, in: $0) } ?? .infinite, on: screens, least: least) }
         if let p = place() { return (p, false) }
         var last: CGPoint?
-        if AXUIElementPerformAction(e, "AXScrollToVisible" as CFString) == .success {
+        let scrolled = AXUIElementPerformAction(e, "AXScrollToVisible" as CFString)
+        // What cannot be scrolled may be a line that is this thin, such as the divider of a split view.
+        if scrolled == .actionUnsupported, let p = place(least: 1) { return (p, false) }
+        if scrolled == .success {
             // Some views glide there, so look until the place is the same twice.
             let end = Date().addingTimeInterval(1)
             while Date() < end {
