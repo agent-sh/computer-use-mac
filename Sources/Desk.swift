@@ -256,10 +256,14 @@ final class Desk {
         return got as? [AXUIElement]
     }
 
+    private var texts = Texts()
+
     /// With `visibleOnly`, a web page is asked for its controls and headings on screen and for all its text fields, instead of being walked.
-    func state(_ id: Int?, visibleOnly: Bool = false) throws -> J {
+    /// With `fullText`, long texts and names come whole.
+    func state(_ id: Int?, visibleOnly: Bool = false, fullText: Bool = false) throws -> J {
         let win = try find(id)
         elements = []
+        texts = Texts()
         snapshot += 1
         seen = win.id
         around = win.ax
@@ -315,9 +319,9 @@ final class Desk {
             if open { states.append("selected") }
             if i.text[12] as? Bool == true { states.append("expanded") }
             if i.text[4] as? Int == 1, ["check box", "radio button", "switch", "toggle button", "tab"].contains(kind) { states.append("checked") }
-            var node: J = ["index": me, "role": kind, "name": String(name.prefix(200)), "states": states, "bounds": box(i.frame)]
+            var node: J = ["index": me, "role": kind, "states": states, "bounds": box(i.frame)].merging(nameText(name, full: fullText)) { $1 }
             if let up { node["parent_index"] = up }
-            if edits, kind != "password text" { node["text"] = ["content": String(value.suffix(2000))] }
+            if edits, kind != "password text" { node["text"] = texts.show(me, value, full: fullText) }
             if edits, i.text[7] as? Bool ?? true { node["supports_editable_text"] = true }
             if ["slider", "spin button"].contains(kind), let n = i.text[4] as? NSNumber { node["value"] = ["current": n.doubleValue] }
             nodes.append(node)
@@ -376,6 +380,7 @@ final class Desk {
     /// Set a value and read it back.
     func set(_ shot: String?, _ n: Int, _ value: String) throws -> (Bool, String) {
         let e = try pick(shot, n)
+        try texts.replace(n, with: value)
         var sub: CFTypeRef?, can: DarwinBoolean = false
         let known = AXUIElementCopyAttributeValue(e, kAXSubroleAttribute as CFString, &sub)
         guard [.success, .noValue, .attributeUnsupported].contains(known) else { throw Refused("The element does not answer. Nothing was set.") }
@@ -393,6 +398,7 @@ final class Desk {
             if Date() > end { return (false, "The value was sent, but the element now holds something else. Look at it again before another try.") }
             usleep(50000)
         }
+        texts.replaced(n)
         return (true, "The value was set and read back.")
     }
 

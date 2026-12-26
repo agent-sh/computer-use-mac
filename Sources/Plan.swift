@@ -105,6 +105,40 @@ func reading(_ frames: [CGRect]) -> [Int] {
     return rows.flatMap { $0.items.sorted { frames[$0].minX < frames[$1].minX } }
 }
 
+// ---- controls
+
+/// What a text field holds, as a snapshot tells it. Of a long text that is only the end, unless `full` asks for all of it, and it says so.
+func fieldText(_ value: String, full: Bool = false) -> J {
+    let shown = full ? value : String(value.suffix(2000)), all = value.unicodeScalars.count
+    return ["content": shown, "character_count": all, "truncated": shown.unicodeScalars.count < all]
+}
+
+/// The name of a control, or the words of a label. Of a long one that is only the beginning, unless `full` asks for all of it, and it says so.
+func nameText(_ name: String, full: Bool = false) -> J {
+    let shown = full ? name : String(name.prefix(200))
+    return shown.unicodeScalars.count < name.unicodeScalars.count ? ["name": shown, "name_truncated": true] : ["name": shown]
+}
+
+/// The texts of a snapshot, and which of them it shows only a part of. Elements go by their index.
+struct Texts {
+    private var cut = Set<Int>()
+
+    mutating func show(_ n: Int, _ value: String, full: Bool) -> J {
+        let text = fieldText(value, full: full)
+        if isTrue(text["truncated"]) { cut.insert(n) }
+        return text
+    }
+
+    /// A new value takes the place of the whole text. Whoever saw only a part of that text would lose the rest without knowing, so it is refused.
+    func replace(_ n: Int, with value: String) throws {
+        guard cut.contains(n), !value.isEmpty else { return }
+        throw Refused("The snapshot shows only the end of this text, and set_value replaces all of it. Nothing was set. Call get_app_state with full_text to see all of it, or set an empty value first to drop it.")
+    }
+
+    /// Once a value was set and read back, all of it is known.
+    mutating func replaced(_ n: Int) { cut.remove(n) }
+}
+
 // ---- actions
 
 /// "AXShowMenu" is "show menu". An app's own action goes by the name the app gave it.

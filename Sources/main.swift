@@ -81,10 +81,10 @@ let tools: [Tool] = [
     Tool(name: "doctor", about: "Report the macOS permissions this server has.", reads: true, props: [:], needs: []) { _ in (doctor(), []) },
     Tool(name: "list_apps", about: "List the running apps.", reads: true, props: [:], needs: []) { _ in (desk.apps(), []) },
     Tool(name: "list_windows", about: "List the windows on screen, front to back, with title, app, bounds in screen points and which one is focused.", reads: true, props: [:], needs: []) { _ in try ready(); return (["windows": desk.windows(), "backend": "macos"], []) },
-    Tool(name: "get_app_state", about: "List the controls of a window, or of the focused one with its open menus. Pass element_index with the result's snapshot_id to act on one; a later snapshot replaces it. actions are what perform_action can do with a control. typing.target is the field that text belongs in when none was named: on a web page its own field, never typing.address_bar. It is absent when the page has several, so choose from typing.page_fields. include_screenshot adds a picture. visible_only=true reads, of a web page, only the controls and headings on screen and all its text fields, which is much faster on a long page; its text is left to the screenshot.", reads: true, props: with(WINDOW, ["include_screenshot": B, "visible_only": B]), needs: []) { a in
+    Tool(name: "get_app_state", about: "List the controls of a window, or of the focused one with its open menus. Pass element_index with the result's snapshot_id to act on one; a later snapshot replaces it. actions are what perform_action can do with a control. typing.target is the field that text belongs in when none was named: on a web page its own field, never typing.address_bar. It is absent when the page has several, so choose from typing.page_fields. include_screenshot adds a picture. visible_only=true reads, of a web page, only the controls and headings on screen and all its text fields, which is much faster on a long page; its text is left to the screenshot. truncated tells that text.content is only the last 2000 characters of character_count, and name_truncated that a name is only its first 200. full_text=true gives all of them whole.", reads: true, props: with(WINDOW, ["include_screenshot": B, "visible_only": B, "full_text": B]), needs: []) { a in
         try ready()
         let id = try target(a)
-        var facts = try desk.state(id, visibleOnly: isTrue(a["visible_only"])), images: [J] = []
+        var facts = try desk.state(id, visibleOnly: isTrue(a["visible_only"]), fullText: isTrue(a["full_text"])), images: [J] = []
         if isTrue(a["include_screenshot"]) {
             do {
                 let (about, image) = try desk.picture(try desk.find(facts["window_id"] as? Int), monitor: nil, shape(a))
@@ -157,7 +157,7 @@ let tools: [Tool] = [
         let (ok, message) = try desk.act(shot, n, a["action"] as? String)
         return did("perform_action", message, ok: ok)
     },
-    Tool(name: "set_value", about: "Replace the text of a field, or set the number of a slider, and read it back: verified tells whether it holds. Works also in a window that is not focused. Password fields are refused.", reads: false, props: with(with(ELEMENT, ITS_WINDOW), ["value": S]), needs: ["element_index", "value"]) { a in
+    Tool(name: "set_value", about: "Replace the text of a field, or set the number of a slider, and read it back: verified tells whether it holds. Works also in a window that is not focused. Password fields are refused, and so is a text that the snapshot shows truncated, unless value is empty: this replaces all of it.", reads: false, props: with(with(ELEMENT, ITS_WINDOW), ["value": S]), needs: ["element_index", "value"]) { a in
         try ready()
         _ = try meant(a)
         let (ok, message) = try desk.set(a["snapshot_id"] as? String, int(a, "element_index")!, a["value"] as! String)

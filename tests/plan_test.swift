@@ -19,6 +19,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         hidden()
         covered()
         screens()
+        controls()
         actions()
         places()
         scrolling()
@@ -90,6 +91,24 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
     static func screens() {
         let side = [CGRect(x: 1000, y: 0, width: 1000, height: 800), CGRect(x: 0, y: 100, width: 1000, height: 800), CGRect(x: 0, y: 900, width: 1000, height: 800)]
         expect(reading(side) == [1, 0, 2], "screens side by side go left to right, then the row below")
+    }
+
+    static func controls() {
+        let short = fieldText("Dear Ann"), long = fieldText(String(repeating: "a", count: 2001))
+        expect(short["content"] as? String == "Dear Ann" && !isTrue(short["truncated"]), "a short text comes whole")
+        expect((long["content"] as? String)?.count == 2001 || (isTrue(long["truncated"]) && long["character_count"] as? Int == 2001), "a longer one comes whole too, or says that it is cut and how long it is")
+        let value = "Dear Ann" + String(repeating: "a", count: 3000), all = fieldText(value, full: true)
+        expect(all["content"] as? String == value && !isTrue(all["truncated"]), "all of it comes when asked for")
+        expect((fieldText(value)["content"] as? String).map { value.hasSuffix($0) && $0.count == 2000 } == true, "or else its end")
+        var texts = Texts()
+        expect(texts.show(4, "Dear Ann", full: false)["content"] as? String == "Dear Ann" && isTrue(texts.show(5, value, full: false)["truncated"]) && !isTrue(texts.show(6, value, full: true)["truncated"]), "a snapshot tells them the same way")
+        expect(why { try texts.replace(5, with: "a") }?.contains("Nothing was set") == true, "and the one it shows cut is not replaced")
+        expect([3, 4, 6].allSatisfy { n in why { try texts.replace(n, with: "a") } == nil }, "while those it shows whole are")
+        expect(why { try texts.replace(5, with: "") } == nil && why { try texts.replace(5, with: "a") } != nil, "emptying it is allowed, which by itself changes nothing")
+        texts.replaced(5)
+        expect(why { try texts.replace(5, with: "a") } == nil, "and once that was read back, so is any other text")
+        expect(nameText("Send").keys.sorted() == ["name"] && isTrue(nameText(value)["name_truncated"]) && (nameText(value)["name"] as? String)?.count == 200, "a long name says that it is cut too")
+        expect(nameText(value, full: true)["name"] as? String == value && nameText(value, full: true)["name_truncated"] == nil, "and comes whole when asked for")
     }
 
     static func actions() {

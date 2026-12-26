@@ -27,6 +27,8 @@ A new web page leaves the caret in the address bar. `typing.target` names the pa
 
 `visible_only` makes `get_app_state` ask the browser for the page's controls and headings on screen and for all its text fields, instead of walking the page. It is much faster on a long page. The page's text is left to the screenshot.
 
+A field's text longer than 2,000 characters comes as its end only, and a name longer than 200 as its beginning. `truncated` and `name_truncated` tell, `character_count` is the length of the whole text, and `full_text` makes `get_app_state` give them whole. `set_value` replaces all of a text, so it refuses one that was shown truncated, unless the new value is empty.
+
 `type_text` and `set_value` refuse password fields. An empty text only checks for one. A click or a drag puts the pointer back where it was.
 
 The focus is checked again and again while a long text is typed. When the window loses it, or a password field takes it, typing stops, and the error tells how many characters went out.
@@ -41,6 +43,7 @@ A client can stop a call with `notifications/cancelled`, or by closing the input
 - `screenshot` returns JPEG unless `format` is `png`, and raises the window only with `raise_window`.
 - `get_app_state` without a window reads the focused one, and adds a picture only with `include_screenshot`.
 - Browsers and Electron apps are always asked for their pages, so there is no `wake_page`.
+- A long text comes as its last 2,000 characters, not its first 4,096, and `full_text` is only here.
 - `perform_action` with an action the element does not offer returns `ok` false, not an error.
 - An argument a tool does not know is refused. These are not here: `screenshot_after`, `include_tree`, `delivery`, finding an element by `role`, `name`, `text` or `states`, and the terminal selectors.
 
