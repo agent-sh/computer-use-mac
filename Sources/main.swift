@@ -33,11 +33,11 @@ func meant(_ a: J) throws -> Int? {
 
 /// Call this last before input goes out. The focus may have moved since the call began.
 /// `keys` holds also what names no window, because keys go wherever the focus is.
-func hold(_ window: Int?, keys: Bool = false) throws {
+func hold(_ window: Int?, keys: Bool = false, app: pid_t? = nil) throws {
     if inbox.stopped { throw Refused("The client ended the call. Nothing was sent.") }
     guard window != nil || keys else { return }
     let now = desk.focus()
-    try hold(window, focused: now.window, hidden: now.hidden)
+    try hold(window, focused: now.window, hidden: now.hidden, app: app, now: now.app)
 }
 
 /// The same for the pointer, which acts on whatever window lies at its place.
@@ -166,15 +166,16 @@ let tools: [Tool] = [
     Tool(name: "type_text", about: "Type text where the caret is, after focusing element_index if given. Password fields are refused. An empty text only checks for one. Typing stops when the window loses the focus or a password field takes it, and the error tells how many characters went out." + FOCUS, reads: false, props: with(with(ELEMENT, WINDOW), ["text": S]), needs: ["text"]) { a in
         try ready()
         // Without a name the text is for the window that has the focus now, so typing stops when that one loses it.
-        let window = try meant(a) ?? desk.focus().window
-        try hold(window, keys: true)
+        // An app that is busy, or has no window, does not tell which one that is. Then typing stops when the app loses the focus.
+        let named = try meant(a), start = desk.focus(), window = named ?? start.window
+        try hold(window, keys: true, app: start.app)
         if let n = int(a, "element_index"), try !desk.focus(a["snapshot_id"] as? String, n) { throw Refused("The element did not take the focus.") }
         let text = a["text"] as! String
         try Input.type(text) { typed in
             if typed > 0, window != nil { desk.settle() }
             do {
                 if desk.secret() { throw Refused("password field") }
-                try hold(window, keys: true)
+                try hold(window, keys: true, app: start.app)
             } catch let no as Refused { throw Refused(cut(typed, of: text.count, no.why)) }
         }
         return did("type_text", "Typed. What the field holds now was not read.")

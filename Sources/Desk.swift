@@ -118,10 +118,10 @@ final class Desk {
         return list
     }
 
-    /// The window that takes keys and clicks at this moment. None while the hidden app has the focus.
-    func focus() -> (window: Int?, hidden: Bool) {
+    /// The window that takes keys and clicks at this moment, and its app. No window while the hidden app has the focus.
+    func focus() -> (window: Int?, app: pid_t?, hidden: Bool) {
         let now = inFront()
-        return (now.hidden ? nil : now.lead.flatMap { focused($0.pid) }?.1, now.hidden)
+        return (now.hidden ? nil : now.lead.flatMap { focused($0.pid) }?.1, now.lead?.pid, now.hidden)
     }
 
     /// Refuse places where a click would hit the hidden app, whose windows no picture shows.

@@ -73,6 +73,8 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(why { try hold(7, focused: 7) } == nil && why { try hold(nil, focused: 7) } == nil, "input for the focused window goes out")
         expect(why { try hold(7, focused: 8) }?.contains("Nothing was sent") == true, "input for another window does not")
         expect(why { try hold(7, focused: nil) }?.contains("Nothing was sent") == true, "nor when nothing is focused")
+        expect(why { try hold(nil, focused: 7, app: 1, now: 2) }?.contains("Nothing was sent") == true, "text for an app whose window is not known ends when another app takes the focus")
+        expect(why { try hold(nil, focused: 7, app: 1, now: 1) } == nil && why { try hold(7, focused: 7, app: 1, now: 2) } == nil, "and goes on in the same app, or in the window it is for")
     }
 
     static func typed() {

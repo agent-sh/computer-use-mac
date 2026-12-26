@@ -86,9 +86,11 @@ func pictured(_ frame: CGRect, id: Int, pid: Int, in list: [J]) -> CGRect {
 }
 
 /// Input for a window goes out only while that window has the focus, and none while the hidden app has it.
-func hold(_ meant: Int?, focused: Int?, hidden: Bool = false) throws {
+/// When the window is not known, `app` is the one that had the focus when the call began, and `now` the one that has it.
+func hold(_ meant: Int?, focused: Int?, hidden: Bool = false, app: pid_t? = nil, now: pid_t? = nil) throws {
     if hidden { throw Refused("An app that is never a target has the focus. Nothing was sent. Use activate_window first.") }
     if let meant, meant != focused { throw Refused("That window is not focused. Nothing was sent. Use activate_window first.") }
+    if meant == nil, let app, app != now { throw Refused("Another app has the focus now. Nothing was sent.") }
 }
 
 typealias App = (pid: pid_t, app: String, bundle: String)
