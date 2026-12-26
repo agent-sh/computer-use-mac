@@ -178,10 +178,10 @@ let tools: [Tool] = [
         }
         return did("type_text", "Typed. What the field holds now was not read.")
     },
-    Tool(name: "press_key", about: "Press a key or a combination, such as Return, cmd+s or cmd+shift+t." + FOCUS, reads: false, props: with(WINDOW, ["key": S]), needs: ["key"]) { a in
+    Tool(name: "press_key", about: "Press a key or a combination, such as Return, cmd+s or cmd+shift+t. A character is the key that gives it on the keyboard layout in use." + FOCUS, reads: false, props: with(WINDOW, ["key": S]), needs: ["key"]) { a in
         try ready()
         try hold(target(a), keys: true)
-        guard Input.key(a["key"] as! String) else { throw Refused("Unknown key.") }
+        guard Input.key(a["key"] as! String) else { throw Refused("Unknown key, or not on the keyboard layout in use. Nothing was sent.") }
         return did("press_key", "Pressed.")
     },
     Tool(name: "scroll", about: "Scroll by direction and pages (1 when left out, 500 points each), or by pixels, where positive goes down. It happens at x, y in screen points, at an element, in the middle of the named window, or where the pointer is." + FOCUS, reads: false,
@@ -252,7 +252,7 @@ case "mcp":
         inbox.close()
     }
     Thread.detachNewThread { serve() }
-    RunLoop.main.add(Port(), forMode: .default)  // the list of running apps stays current only while this runs
+    RunLoop.main.add(Port(), forMode: .default)  // the list of running apps stays current only while this runs, and the system listens here for a change of keyboard layout
     while true { RunLoop.main.run(mode: .default, before: .distantFuture) }
 case "doctor": print(text(doctor()))
 default: print("computer-use-mac \(VERSION)\nusage: computer-use-mac mcp | doctor")

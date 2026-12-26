@@ -23,6 +23,8 @@ A window is named by `window_id`, `pid`, `app_id` or a part of its title (`title
 
 Input needs the focus. When a call names a window, or an element of one, the focus is checked right before anything goes out. If it is elsewhere, the call is refused and nothing is sent. The server never raises a window by itself: use `activate_window`. `perform_action` and `set_value` do not need the focus.
 
+`press_key` goes by characters: `cmd+a` is cmd and the key that gives `a` on the keyboard layout in use, and `+` takes shift where it needs to. A number with cmd or ctrl is its number key alone, also on layouts where numbers take shift. Layouts without Latin letters give them while cmd or ctrl is held, as they do for a person. A sign that the layout does not have is refused when another key's shortcut would go out in its place.
+
 A new web page leaves the caret in the address bar. `typing.target` names the page's own field instead, and is left out when the page has several, so the agent chooses from `typing.page_fields`. It is never the address bar or an unused password field. A browser window that shows no page has no `target`, because the address bar cannot be told then. Fields scrolled out of sight are listed only with `visible_only`, and are the `target` only while they have the focus.
 
 `visible_only` makes `get_app_state` ask the browser for the page's controls and headings on screen and for all its text fields, instead of walking the page. It is much faster on a long page. The page's text is left to the screenshot.
@@ -45,6 +47,7 @@ A client can stop a call with `notifications/cancelled`, or by closing the input
 - Browsers and Electron apps are always asked for their pages, so there is no `wake_page`.
 - A long text comes as its last 2,000 characters, not its first 4,096, and `full_text` is only here.
 - `perform_action` with an action the element does not offer returns `ok` false, not an error.
+- `press_key` finds letters and digits on the layout in use, not at their US places.
 - An argument a tool does not know is refused. These are not here: `screenshot_after`, `include_tree`, `delivery`, finding an element by `role`, `name`, `text` or `states`, and the terminal selectors.
 
 ## Build

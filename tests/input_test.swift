@@ -1,11 +1,44 @@
 // Built with Sources/Input.swift by tests/run.sh. Events are collected here and never sent.
 import AppKit
+import Carbon.HIToolbox
 
 var sent: [CGEvent] = [], failed = false
 func expect(_ ok: Bool, _ what: String) {
     print(ok ? "ok  " : "FAIL", what)
     if !ok { failed = true }
 }
+
+let shipped = TISCreateInputSourceList([kTISPropertyInputSourceType as String: kTISTypeKeyboardLayout as String] as CFDictionary, true).takeRetainedValue() as! [TISInputSource]
+func value(_ source: TISInputSource, _ key: CFString) -> CFTypeRef? { TISGetInputSourceProperty(source, key).map { Unmanaged<CFTypeRef>.fromOpaque($0).takeUnretainedValue() } }
+/// The keyboard layouts that come with macOS.
+let layouts: [String: Data] = shipped.reduce(into: [:]) { all, one in
+    if let id = value(one, kTISPropertyInputSourceID) as? String, let keys = value(one, kTISPropertyUnicodeKeyLayoutData) as? Data { all[id.replacingOccurrences(of: "com.apple.keylayout.", with: "")] = keys }
+}
+/// The key press that a chord becomes on a layout.
+func press(_ chord: String, _ name: String) -> CGEvent? {
+    Input.layout = { layouts[name]! }
+    sent = []
+    return Input.key(chord) ? sent.first { $0.type == .keyDown } : nil
+}
+/// What an app is told that key gives: with the modifiers that came along, or with shift alone.
+func gives(_ e: CGEvent, _ name: String, ignoring: Bool = false, dead waits: Bool = true) -> String {
+    var state = 0, dead: UInt32 = 0, n = 0, chars = [UniChar](repeating: 0, count: 4)
+    for (flag, key) in [(CGEventFlags.maskCommand, cmdKey), (.maskShift, shiftKey), (.maskAlternate, optionKey)] where e.flags.contains(flag) && (!ignoring || key == shiftKey) { state |= key >> 8 }
+    layouts[name]!.withUnsafeBytes { raw in
+        _ = UCKeyTranslate(raw.bindMemory(to: UCKeyboardLayout.self).baseAddress!, UInt16(e.getIntegerValueField(.keyboardEventKeycode)), UInt16(kUCKeyActionDown), UInt32(state), UInt32(e.getIntegerValueField(.keyboardEventKeyboardType)), OptionBits(waits ? kUCKeyTranslateNoDeadKeysMask : 0), &dead, 4, &n, &chars)
+    }
+    return String(utf16CodeUnits: chars, count: n)
+}
+func meaning(_ chord: String, _ name: String) -> String {
+    press(chord, name).map { ($0.flags.contains(.maskCommand) ? "cmd+" : "") + gives($0, name) } ?? "nothing"
+}
+func text(_ e: CGEvent?) -> String {
+    var n = 0, chars = [UniChar](repeating: 0, count: 8)
+    e?.keyboardGetUnicodeString(maxStringLength: 8, actualStringLength: &n, unicodeString: &chars)
+    return String(utf16CodeUnits: chars, count: n)
+}
+
+let asked = Input.layout
 
 @main enum Run {
     static func main() {
@@ -56,8 +89,77 @@ func expect(_ ok: Bool, _ what: String) {
         Input.type("a") { _ in }
         _ = Input.key("cmd+s")
         expect(sent.allSatisfy { $0.getIntegerValueField(.eventSourceUserData) == Input.mark }, "every event carries the mark")
+        for name in ["US", "French", "German"] {
+            for chord in ["cmd+a", "cmd+s", "cmd+z"] {
+                let got = meaning(chord, name)
+                expect(got == chord, "\(chord) on the \(name) layout is \(got)")
+            }
+        }
+        for sign in ["=", "+"] {
+            let got = meaning(sign, "US")
+            expect(got == sign, "the key \(sign) on the US layout is \(got)")
+        }
+        keys()
         sent = []
         expect(!Input.key("cmd+nothing") && sent.isEmpty, "an unknown key sends nothing")
         if failed { exit(1) }
+    }
+
+    static func keys() {
+        // What a person presses, by the name the key has on a US keyboard.
+        let same = [("c", kVK_ANSI_C), ("q", kVK_ANSI_Q), ("w", kVK_ANSI_W), ("/", kVK_ANSI_Slash), ("1", kVK_ANSI_1)].flatMap { [("cmd+" + $0, $1, false), ("ctrl+" + $0, $1, false)] } + [("cmd++", kVK_ANSI_Equal, true), ("alt+q", kVK_ANSI_Q, false)]
+        let plus = [("cmd++", kVK_ANSI_Equal, true), ("ctrl++", kVK_ANSI_Equal, true)]
+        for (name, chords) in [
+            ("US", same), ("Hebrew", same), ("Arabic", same), ("Russian", same), ("DVORAK-QWERTYCMD", same.dropLast() + [("c", kVK_ANSI_I, false)]),
+            ("Dvorak", [("cmd+c", kVK_ANSI_I, false), ("ctrl+c", kVK_ANSI_I, false), ("cmd+1", kVK_ANSI_1, false)]), ("Dvorak-Left", [("cmd+1", kVK_ANSI_Equal, false)]),
+            ("French", [("cmd+q", kVK_ANSI_A, false), ("ctrl+a", kVK_ANSI_Q, false), ("cmd+m", kVK_ANSI_Semicolon, false), ("cmd+.", kVK_ANSI_Comma, true), ("1", kVK_ANSI_1, true), ("shift+1", kVK_ANSI_1, true), ("cmd+1", kVK_ANSI_1, false), ("ctrl+1", kVK_ANSI_1, false), ("cmd+shift+4", kVK_ANSI_4, true)]),
+            ("2SetHangul", plus), ("Estonian", plus), ("InuttitutNunavik", plus), ("Brazilian-ABNT2", [("cmd+/", kVK_JIS_Underscore, false)]),
+            ("German", [("cmd+y", kVK_ANSI_Z, false), ("cmd+-", kVK_ANSI_Slash, false), ("cmd+/", kVK_ANSI_7, true), ("cmd+shift+z", kVK_ANSI_Y, true), ("cmd+\u{F6}", kVK_ANSI_Semicolon, false)]),
+        ] as [(String, [(String, Int, Bool)])] {
+            let wrong = chords.filter { chord, code, shift in
+                let e = press(chord, name)
+                return e?.getIntegerValueField(.keyboardEventKeycode) != Int64(code) || e?.flags.contains(.maskShift) != shift
+            }
+            expect(wrong.isEmpty, "shortcuts and keys on the \(name) layout are where a person finds them \(wrong.map(\.0))")
+        }
+        expect(text(press("a", "Hebrew")) == "a" && text(press("shift+a", "Hebrew")) == "A" && text(press("1", "Arabic")) == "1", "a key alone that the layout does not have takes its character along")
+        expect(press("cmd+]", "German") == nil && press("cmd+[", "Turkish-Standard") == nil && press("\u{F6}", "US") == nil, "a shortcut that would become another one is refused")
+
+        let signs = "abcdefghijklmnopqrstuvwxyz0123456789[]-=+,./;'`\\".map(String.init)
+        var wrong: [String] = [], refused: [String] = [], apart: [String] = []
+        for name in layouts.keys.sorted() {
+            // Every character that a key gives, but those that wait for another key.
+            let there = Set([[], .maskShift, .maskCommand, [.maskCommand, .maskShift]].flatMap { (flags: CGEventFlags) in
+                (Array(0...50) + [kVK_JIS_Yen, kVK_JIS_Underscore]).map { code in
+                    let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true)!
+                    e.flags = flags
+                    return gives(e, name, dead: false)
+                }
+            })
+            for c in signs {
+                let e = press("cmd+" + c, name), other = press("ctrl+" + c, name)
+                if e?.getIntegerValueField(.keyboardEventKeycode) != other?.getIntegerValueField(.keyboardEventKeycode) || e?.flags.contains(.maskShift) != other?.flags.contains(.maskShift) { apart.append("\(name) \(c)") }
+                guard let e else {
+                    if there.contains(c) { refused.append("\(name) cmd+\(c)") }
+                    continue
+                }
+                let seen = [gives(e, name), gives(e, name, ignoring: true)], digit = ("0"..."9").contains(c)
+                e.flags.insert(.maskShift)
+                // With cmd, apps are told = for + on a US layout too.
+                if !seen.contains(c), !(c == "+" && seen.contains("=")), seen.contains(where: signs.contains), !(digit && gives(e, name, ignoring: true) == c) { wrong.append("\(name) cmd+\(c) is \(seen)") }
+            }
+        }
+        expect(layouts.count > 100 && wrong.isEmpty, "on none of the \(layouts.count) layouts does a letter or a sign with cmd become another shortcut, and a number is its number key \(wrong.prefix(9))")
+        expect(refused == ["Tifinagh-AZERTY cmd+\\"], "what is refused is not on the layout, but for one sign whose key is another shortcut there \(refused.count): \(refused.prefix(30))")
+        expect(apart.isEmpty, "ctrl takes the same keys as cmd \(apart.prefix(9))")
+
+        var there: Data?
+        let here = asked()
+        Thread.detachNewThread {
+            there = asked()
+            DispatchQueue.main.async { CFRunLoopStop(CFRunLoopGetMain()) }
+        }
+        CFRunLoopRunInMode(.defaultMode, 5, false)
+        expect(here != nil && there == here, "the layout in use can be asked for on any thread")
     }
 }

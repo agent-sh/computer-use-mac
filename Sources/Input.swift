@@ -6,6 +6,15 @@ enum Input {
     static let mark: Int64 = 0x46_52_45_45
     /// Where events go. Tests put their own here.
     static var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
+    /// The keyboard layout in use, as UCKeyTranslate takes it, or nil when the system has none to give. The person can switch it at any time, so every key asks again. Tests put their own here.
+    static var layout: () -> Data? = {
+        func now() -> Data? {
+            guard let it = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(), let keys = TISGetInputSourceProperty(it, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+            return withExtendedLifetime(it) { Unmanaged<CFData>.fromOpaque(keys).takeUnretainedValue() as Data }
+        }
+        // The system allows this question on the main thread only.
+        return Thread.isMainThread ? now() : DispatchQueue.main.sync(execute: now)
+    }
     private static let source: CGEventSource? = {
         let s = CGEventSource(stateID: .privateState)
         s?.userData = mark
@@ -40,12 +49,45 @@ enum Input {
         }
     }
 
-    /// "cmd+shift+t". A key it does not know sends nothing.
+    /// The key that gives a character on the layout in use, with the modifiers and, if need be, the character to send along. Nil when there is no such key.
+    private static func place(_ c: String, _ held: CGEventFlags) -> (code: Int, flags: CGEventFlags, text: String?)? {
+        let us = codes[c]
+        guard let keys = layout() else { return us.map { ($0, c == "+" ? held.union(.maskShift) : held, nil) } }
+        func gives(_ code: Int, _ mods: Int, _ how: Int = 0) -> String {
+            var dead: UInt32 = 0, n = 0, chars = [UniChar](repeating: 0, count: 4)
+            let got = keys.withUnsafeBytes { UCKeyTranslate($0.bindMemory(to: UCKeyboardLayout.self).baseAddress!, UInt16(code), UInt16(kUCKeyActionDown), UInt32(mods >> 8), source?.keyboardType ?? 40, OptionBits(how), &dead, 4, &n, &chars) }
+            return got == noErr ? String(utf16CodeUnits: chars, count: n) : ""
+        }
+        // The keys with characters, without the keypad. The US place comes first where several give the same.
+        let all = [us].compactMap { $0 } + Array(0...50) + [kVK_JIS_Yen, kVK_JIS_Underscore]
+        func key(_ mods: Int, _ c: String) -> Int? { all.first { gives($0, mods) == c } }
+        // Layouts without Latin letters give those of a US one while cmd or ctrl is held, and so does "Dvorak - QWERTY".
+        let shortcut = !held.isDisjoint(with: [.maskCommand, .maskControl])
+        let turns = all.contains { let with = gives($0, cmdKey); return ("a"..."z").contains(with) && with != gives($0, 0) }
+        if let code = key(shortcut ? cmdKey : 0, c) { return (code, held, nil) }
+        if let code = key(shortcut && turns ? cmdKey | shiftKey : shiftKey, c) {
+            // On a French layout numbers take shift, but cmd+1 is cmd and that key. With shift it would be another shortcut.
+            return (code, !held.isEmpty && ("0"..."9").contains(c) ? held : held.union(.maskShift), nil)
+        }
+        // Some layouts lose their + while cmd is held. It is shift and the = key then, as on a US one.
+        if shortcut, c == "+", let code = key(cmdKey, "=") { return (code, held.union(.maskShift), nil) }
+        guard let us else { return nil }
+        // By itself it stands for its character, which then goes along as in typing.
+        if held.isEmpty { return (us, held, c) }
+        if held == .maskShift, ("a"..."z").contains(c) { return (us, held, c.uppercased()) }
+        // The US place is a last try, and not when another shortcut is there: on one Turkish layout cmd+[ would be cmd+q.
+        let there = (turns ? [cmdKey] : [cmdKey, 0]).map { gives(us, $0, kUCKeyTranslateNoDeadKeysMask) }
+        return there.allSatisfy { $0 == c || codes[$0] == nil } ? (us, held, nil) : nil
+    }
+
+    /// "cmd+shift+t". A key it does not know, or that the layout in use does not have, sends nothing.
     static func key(_ chord: String) -> Bool {
         var names = chord.lowercased().split(separator: "+", omittingEmptySubsequences: true).map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "_", with: "") }
         if chord.hasSuffix("+") { names.append("+") }
-        guard let last = names.last, let code = codes[last], names.dropLast().allSatisfy({ mods[$0] != nil }) else { return false }
-        stroke(code, names.dropLast().reduce(into: CGEventFlags()) { $0.insert(mods[$1]!) })
+        guard let last = names.last, names.dropLast().allSatisfy({ mods[$0] != nil }) else { return false }
+        let held = names.dropLast().reduce(into: CGEventFlags()) { $0.insert(mods[$1]!) }
+        guard let key = last.count == 1 ? place(last, held) : codes[last].map({ ($0, held, nil) }) else { return false }
+        stroke(key.code, key.flags, key.text)
         return true
     }
 
