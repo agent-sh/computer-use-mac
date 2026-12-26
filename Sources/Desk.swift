@@ -44,7 +44,7 @@ func box(_ r: CGRect) -> J { ["x": r.minX, "y": r.minY, "width": r.width, "heigh
 final class Desk {
     /// An app that must never be a target or in a picture, such as the one that shows an overlay for this server.
     private let hidden = ProcessInfo.processInfo.environment["COMPUTER_USE_MAC_HIDE"] ?? ""
-    private var elements: [AXUIElement] = [], snapshot = 0, seen: Int?, prepared = Set<pid_t>()
+    private var elements: [AXUIElement] = [], menus = Set<Int>(), snapshot = 0, seen: Int?, around: AXUIElement?, prepared = Set<pid_t>()
     private var front: App?
 
     init() {
@@ -262,6 +262,8 @@ final class Desk {
         elements = []
         snapshot += 1
         seen = win.id
+        around = win.ax
+        menus = []
         var nodes: [J] = [], fields: [Field] = [], pages = Set<Int>()
         // What to read: the element, what it is clipped by, its nearest listed ancestor, and whether a search in the page found it.
         var waiting: [(AXUIElement, CGRect, Int?, Bool)] = [(win.ax, Self.frame(win.ax), nil, false)], at = 0, found = Set<AXUIElement>(), owner: [AXUIElement: Int] = [:], options = Set<AXUIElement>(), whole = true
@@ -319,6 +321,7 @@ final class Desk {
             if edits, i.text[7] as? Bool ?? true { node["supports_editable_text"] = true }
             if ["slider", "spin button"].contains(kind), let n = i.text[4] as? NSNumber { node["value"] = ["current": n.doubleValue] }
             nodes.append(node)
+            if clip.isInfinite { menus.insert(me) }
             elements.append(e)
         }
         // Controls first, then what is mostly there to be read. Each one is a question to the app, so a big window leaves some without.
@@ -393,10 +396,25 @@ final class Desk {
         return (true, "The value was set and read back.")
     }
 
+    /// What an element can show in: its window, and each scroll area around it.
+    private static func clip(_ e: AXUIElement, in window: AXUIElement) -> CGRect {
+        var area = frame(window), at = e
+        for _ in 0..<60 {
+            guard let up = element(attr(at, kAXParentAttribute)), up != window else { break }
+            if attr(up, kAXRoleAttribute) as? String == kAXScrollAreaRole {
+                let f = frame(up)
+                if f.width > 0, f.height > 0 { area = area.intersection(f) }
+            }
+            at = up
+        }
+        return area
+    }
+
+    /// Where the pointer goes for an element.
     func center(_ shot: String?, _ n: Int) throws -> CGPoint {
-        let f = Self.frame(try pick(shot, n))
-        guard f.width > 0, f.height > 0 else { throw Refused("The element has no place on the screen.") }
-        return CGPoint(x: f.midX, y: f.midY)
+        let e = try pick(shot, n), window = menus.contains(n) ? nil : around  // a menu lies outside its window
+        guard let p = aim(at: Self.frame(e), in: window.map { Self.clip(e, in: $0) } ?? .infinite, on: Self.screens().map(\.frame)) else { throw Refused("The element is out of sight. Nothing was sent.") }
+        return p
     }
 
     func focus(_ shot: String?, _ n: Int) throws -> Bool {
@@ -440,8 +458,8 @@ final class Desk {
     }
 
     func middle(_ id: Int) throws -> CGPoint {
-        let f = Self.frame(try find(id).ax)
-        return CGPoint(x: f.midX, y: f.midY)
+        guard let p = aim(at: Self.frame(try find(id).ax), in: .infinite, on: Self.screens().map(\.frame)) else { throw Refused("The window is off the screen.") }
+        return p
     }
 
     /// Where the picture of the focused window begins.

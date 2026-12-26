@@ -138,6 +138,15 @@ func distance(_ a: J) throws -> (dx: Double, dy: Double) {
     return ["up": (0, -far), "down": (0, far), "left": (-far, 0), "right": (far, 0)][way]!
 }
 
+// ---- places
+
+/// Where the pointer goes for an element: the middle of the part that shows, or nil when none does.
+/// `clip` is what it can show in, such as its window. Of a part that lies across two screens the bigger one counts.
+func aim(at f: CGRect, in clip: CGRect, on screens: [CGRect] = [.infinite]) -> CGPoint? {
+    let parts = screens.map { f.intersection(clip).intersection($0) }.filter { $0.width >= 1 && $0.height >= 1 }
+    return parts.max { $0.width * $0.height < $1.width * $1.height }.map { CGPoint(x: $0.midX, y: $0.midY) }
+}
+
 // ---- batches
 
 let STEP: J = ["tool": ["type": "string"], "args": ["type": "object"], "sleep_ms": ["type": "integer"]]

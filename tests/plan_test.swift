@@ -20,6 +20,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         covered()
         screens()
         actions()
+        places()
         scrolling()
         batches()
         if failed { exit(1) }
@@ -97,6 +98,18 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(action("show_menu", of: all) == "AXShowMenu" && action("AXShowMenu", of: all) == "AXShowMenu", "an action goes by its name")
         expect(action("archive", of: all) == own && action("2", of: all) == own, "also one of the app's own, or by its place")
         expect(action("increment", of: all) == nil && action("3", of: all) == nil && action(nil, of: []) == nil, "what is not offered is not found")
+    }
+
+    static func places() {
+        let window = CGRect(x: 100, y: 100, width: 600, height: 400)
+        expect(aim(at: CGRect(x: 200, y: 200, width: 100, height: 20), in: window) == CGPoint(x: 250, y: 210), "the pointer goes to the middle of an element in sight")
+        expect(aim(at: CGRect(x: 0, y: 0, width: 50, height: 20), in: .infinite) == CGPoint(x: 25, y: 10), "also of a menu, which its window does not clip")
+        expect(aim(at: CGRect(x: 100, y: -3000, width: 600, height: 5600), in: window).map(window.contains) == true, "in a text longer than its window, to a place inside the window")
+        expect(aim(at: CGRect(x: 200, y: 900, width: 100, height: 20), in: window) == nil, "and nowhere for an element scrolled out of sight")
+        expect(aim(at: CGRect(x: 100, y: 100, width: 0, height: 20), in: window) == nil && aim(at: window, in: .null) == nil, "nor for one without a size, or in a view that is gone")
+        let screens = [CGRect(x: 0, y: 0, width: 400, height: 800), CGRect(x: 400, y: 0, width: 1000, height: 800)]
+        expect(aim(at: CGRect(x: 300, y: 0, width: 500, height: 100), in: .infinite, on: screens) == CGPoint(x: 600, y: 50), "of two screens the one with the bigger part counts")
+        expect(aim(at: CGRect(x: -500, y: 0, width: 600, height: 100), in: .infinite, on: screens) == CGPoint(x: 50, y: 50), "a part beyond the edge does not count")
     }
 
     static func scrolling() {
