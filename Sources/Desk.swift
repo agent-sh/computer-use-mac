@@ -364,9 +364,9 @@ final class Desk {
     func press(_ shot: String?, _ n: Int) throws -> Bool { Self.perform(try pick(shot, n), kAXPressAction) }
 
     private static func perform(_ e: AXUIElement, _ name: String) -> Bool {
-        // A button that opens a menu answers only after the menu closes, so a late answer is fine.
         let got = AXUIElementPerformAction(e, name as CFString)
-        return got == .success || got == .cannotComplete
+        var pid: pid_t = 0
+        return took(got, alive: AXUIElementGetPid(e, &pid) == .success && runs(pid))
     }
 
     func act(_ shot: String?, _ n: Int, _ asked: String?) throws -> (Bool, String) {

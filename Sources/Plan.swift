@@ -1,4 +1,4 @@
-import CoreGraphics
+import ApplicationServices
 import Foundation
 
 // What a call means, decided without touching the desktop, so tests/plan_test.swift can check it anywhere.
@@ -168,6 +168,13 @@ func action(_ asked: String?, of all: [String]) -> String? {
     func plain(_ s: String) -> String { s.lowercased().filter { !" _-".contains($0) } }
     return all.first { [plain($0), plain(actionName($0))].contains(plain(asked)) }
 }
+
+/// Did the element take the action? A button that opens a menu answers only after the menu closes, so a late answer is fine.
+/// An app that has quit gives the same error, and its answer never comes.
+func took(_ got: AXError, alive: Bool) -> Bool { got == .success || got == .cannotComplete && alive }
+
+/// Does this process still run?
+func runs(_ pid: pid_t) -> Bool { pid > 0 && (kill(pid, 0) == 0 || errno == EPERM) }
 
 // ---- scrolling
 

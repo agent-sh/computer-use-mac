@@ -127,6 +127,14 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(action("show_menu", of: all) == "AXShowMenu" && action("AXShowMenu", of: all) == "AXShowMenu", "an action goes by its name")
         expect(action("archive", of: all) == own && action("2", of: all) == own, "also one of the app's own, or by its place")
         expect(action("increment", of: all) == nil && action("3", of: all) == nil && action(nil, of: []) == nil, "what is not offered is not found")
+        expect(took(.success, alive: true) && !took(.actionUnsupported, alive: true), "an action is taken or it is not")
+        expect(took(.cannotComplete, alive: true), "a late answer is fine")
+        expect(!took(.cannotComplete, alive: false), "no answer from an app that has quit is not")
+        let short = Process()
+        short.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try! short.run()
+        short.waitUntilExit()
+        expect(runs(getpid()) && runs(1) && !runs(short.processIdentifier) && !runs(0), "a process runs until it has ended")
     }
 
     static func places() {
