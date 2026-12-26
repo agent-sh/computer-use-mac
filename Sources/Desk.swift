@@ -35,20 +35,32 @@ final class Desk {
     /// An app that must never be a target or in a picture, such as the one that shows an overlay for this server.
     private let hidden = ProcessInfo.processInfo.environment["COMPUTER_USE_MAC_HIDE"] ?? ""
     private var elements: [AXUIElement] = [], snapshot = 0, seen: Int?, prepared = Set<pid_t>()
-    private var front: (pid: pid_t, app: String, bundle: String)?
+    private var front: App?
 
-    init() { AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.6) }
+    init() {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.6)
+        // The system tells which app takes the keys only to a process that has asked the window server for something.
+        _ = CGWindowListCopyWindowInfo([.optionIncludingWindow], kCGNullWindowID)
+    }
 
     // ---- windows
 
     struct Win { let ax: AXUIElement, id: Int, pid: pid_t, bundle: String, focused: Bool }
 
-    /// The app in front. While the hidden one is in front, the app before it still counts.
-    private func lead() -> (pid: pid_t, app: String, bundle: String)? {
-        let app = DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication }
-        if let app, app.bundleIdentifier != hidden || hidden.isEmpty { front = (app.processIdentifier, app.localizedName ?? "", app.bundleIdentifier ?? "") }
-        return front
+    /// The app to read, and whether the hidden one takes the keys.
+    private func inFront() -> (lead: App?, hidden: Bool) {
+        let now: App? = DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication }.map { ($0.processIdentifier, $0.localizedName ?? "", $0.bundleIdentifier ?? "") }
+        front = leading(now, before: front, hidden: hidden)
+        var keys: pid_t = 0, app: CFTypeRef?
+        if !hidden.isEmpty {
+            // At times this comes with the error that there is no value, and names the right app all the same.
+            AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &app)
+            if let app = element(app) { AXUIElementGetPid(app, &keys) }
+        }
+        return (front, taken(front: now?.bundle, keys: keys > 0 ? NSRunningApplication(processIdentifier: keys)?.bundleIdentifier : nil, hidden: hidden))
     }
+
+    private func lead() -> App? { inFront().lead }
 
     private func prepare(_ pid: pid_t, _ bundle: String) {
         guard prepared.insert(pid).inserted else { return }
@@ -96,8 +108,11 @@ final class Desk {
         return list
     }
 
-    /// The window that takes keys and clicks at this moment.
-    func focus() -> Int? { lead().flatMap { focused($0.pid) }?.1 }
+    /// The window that takes keys and clicks at this moment. None while the hidden app has the focus.
+    func focus() -> (window: Int?, hidden: Bool) {
+        let now = inFront()
+        return (now.hidden ? nil : now.lead.flatMap { focused($0.pid) }?.1, now.hidden)
+    }
 
     /// The window asked for, or the focused one.
     func find(_ id: Int?) throws -> Win {
@@ -120,8 +135,8 @@ final class Desk {
         AXUIElementSetAttributeValue(win.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
         AXUIElementPerformAction(win.ax, kAXRaiseAction as CFString)
         let end = Date().addingTimeInterval(1.5)
-        while focus() != id, Date() < end { usleep(50000) }
-        let now = windows().first { isTrue($0["focused"]) }, exact = now?["window_id"] as? Int == id
+        while focus().window != id, Date() < end { usleep(50000) }
+        let now = inFront().hidden ? nil : windows().first { isTrue($0["focused"]) }, exact = now?["window_id"] as? Int == id
         var focus: J = ["exact_window_focused": exact, "app_focused": now?["pid"] as? Int == Int(win.pid), "backend": "macos", "note": "Read back from the Accessibility API."]
         focus["requested_window"] = asked
         focus["focused_window"] = now

@@ -15,6 +15,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
     static func main() {
         arguments()
         windows()
+        hidden()
         screens()
         actions()
         scrolling()
@@ -53,6 +54,19 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(why { try hold(7, focused: 7) } == nil && why { try hold(nil, focused: 7) } == nil, "input for the focused window goes out")
         expect(why { try hold(7, focused: 8) }?.contains("Nothing was sent") == true, "input for another window does not")
         expect(why { try hold(7, focused: nil) }?.contains("Nothing was sent") == true, "nor when nothing is focused")
+    }
+
+    static func hidden() {
+        let notes: App = (1, "Notes", "com.example.Notes"), own: App = (9, "Own", "com.example.Own")
+        expect(leading(notes, before: nil, hidden: own.bundle)?.pid == 1 && leading(own, before: notes, hidden: "")?.pid == 9, "the app in front is the one to read")
+        expect(leading(own, before: notes, hidden: own.bundle)?.pid == 1, "the app before the hidden one is still the one to read")
+        expect(!taken(front: notes.bundle, keys: notes.bundle, hidden: own.bundle) && !taken(front: notes.bundle, keys: nil, hidden: own.bundle), "another app may have the keys")
+        expect(taken(front: own.bundle, keys: own.bundle, hidden: own.bundle) && taken(front: own.bundle, keys: nil, hidden: own.bundle), "the hidden one has them while it is in front")
+        expect(taken(front: notes.bundle, keys: own.bundle, hidden: own.bundle), "also in a panel while another app is in front")
+        expect(!taken(front: "", keys: "", hidden: "") && !taken(front: nil, keys: nil, hidden: own.bundle), "without a hidden app nothing is held back")
+        for meant in [7, nil] {
+            expect(why { try hold(meant, focused: nil, hidden: true) }?.contains("Nothing was sent") == true, "then no keys go out, \(meant == nil ? "also when no window is named" : "whatever window they are for")")
+        }
     }
 
     static func screens() {

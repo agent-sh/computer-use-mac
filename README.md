@@ -53,7 +53,7 @@ macOS gives Accessibility and Screen Recording to the app that starts the server
 
 ## For apps that carry it
 
-- `COMPUTER_USE_MAC_HIDE` is the bundle id of your app. Its windows are never a target and never in a picture.
+- `COMPUTER_USE_MAC_HIDE` is the bundle id of your app. Its windows are never a target and never in a picture. While it has the focus, also in a panel over another app, the app before it is still read as the focused one. But keys are refused, and so is a click, a drag or a scroll that names a window, until `activate_window` has moved the focus.
 - Every event it sends has the source user data `0x46524545`, so your app can tell it from the person's own input.
 
 ## Checks

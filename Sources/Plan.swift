@@ -66,10 +66,22 @@ func named(_ a: J, in list: @autoclosure () -> [J]) throws -> Int? {
     return nil
 }
 
-/// Input for a window goes out only while that window has the focus.
-func hold(_ meant: Int?, focused: Int?) throws {
+/// Input for a window goes out only while that window has the focus, and none while the hidden app has it.
+func hold(_ meant: Int?, focused: Int?, hidden: Bool = false) throws {
+    if hidden { throw Refused("An app that is never a target has the focus. Nothing was sent. Use activate_window first.") }
     if let meant, meant != focused { throw Refused("That window is not focused. Nothing was sent. Use activate_window first.") }
 }
+
+typealias App = (pid: pid_t, app: String, bundle: String)
+
+/// The app to read. While the hidden one is in front, the app before it still counts.
+func leading(_ now: App?, before: App?, hidden: String) -> App? {
+    if let now, now.bundle != hidden || hidden.isEmpty { return now }
+    return before
+}
+
+/// Would keys go to the hidden app? `keys` is the app that takes them, if known. A panel can take them while another app is in front.
+func taken(front: String?, keys: String?, hidden: String) -> Bool { !hidden.isEmpty && (front == hidden || keys == hidden) }
 
 /// Screens in reading order: rows from top to bottom, each from left to right.
 func reading(_ frames: [CGRect]) -> [Int] {

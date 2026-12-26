@@ -32,7 +32,12 @@ func meant(_ a: J) throws -> Int? {
 }
 
 /// Call this last before input goes out. The focus may have moved since the call began.
-func hold(_ window: Int?) throws { if window != nil { try hold(window, focused: desk.focus()) } }
+/// `keys` holds also what names no window, because keys go wherever the focus is.
+func hold(_ window: Int?, keys: Bool = false) throws {
+    guard window != nil || keys else { return }
+    let now = desk.focus()
+    try hold(window, focused: now.window, hidden: now.hidden)
+}
 
 func point(_ a: J, _ window: Int?) throws -> CGPoint? {
     guard a["x"] != nil || a["y"] != nil else { return nil }
@@ -145,16 +150,16 @@ let tools: [Tool] = [
     Tool(name: "type_text", about: "Type text where the caret is, after focusing element_index if given. Password fields are refused. An empty text only checks for one." + FOCUS, reads: false, props: with(with(ELEMENT, WINDOW), ["text": S]), needs: ["text"]) { a in
         try ready()
         let window = try meant(a)
-        try hold(window)
+        try hold(window, keys: true)
         if let n = int(a, "element_index"), try !desk.focus(a["snapshot_id"] as? String, n) { throw Refused("The element did not take the focus.") }
         if desk.secret() { throw Refused("password field") }
-        try hold(window)
+        try hold(window, keys: true)
         Input.type(a["text"] as! String)
         return did("type_text", "Typed. What the field holds now was not read.")
     },
     Tool(name: "press_key", about: "Press a key or a combination, such as Return, cmd+s or cmd+shift+t." + FOCUS, reads: false, props: with(WINDOW, ["key": S]), needs: ["key"]) { a in
         try ready()
-        try hold(target(a))
+        try hold(target(a), keys: true)
         guard Input.key(a["key"] as! String) else { throw Refused("Unknown key.") }
         return did("press_key", "Pressed.")
     },
