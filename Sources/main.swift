@@ -147,14 +147,19 @@ let tools: [Tool] = [
         let (ok, message) = try desk.set(a["snapshot_id"] as? String, int(a, "element_index")!, a["value"] as! String)
         return did("set_value", message, ok: ok, ["verified": ok])
     },
-    Tool(name: "type_text", about: "Type text where the caret is, after focusing element_index if given. Password fields are refused. An empty text only checks for one." + FOCUS, reads: false, props: with(with(ELEMENT, WINDOW), ["text": S]), needs: ["text"]) { a in
+    Tool(name: "type_text", about: "Type text where the caret is, after focusing element_index if given. Password fields are refused. An empty text only checks for one. Typing stops when the window loses the focus or a password field takes it, and the error tells how many characters went out." + FOCUS, reads: false, props: with(with(ELEMENT, WINDOW), ["text": S]), needs: ["text"]) { a in
         try ready()
         let window = try meant(a)
         try hold(window, keys: true)
         if let n = int(a, "element_index"), try !desk.focus(a["snapshot_id"] as? String, n) { throw Refused("The element did not take the focus.") }
-        if desk.secret() { throw Refused("password field") }
-        try hold(window, keys: true)
-        Input.type(a["text"] as! String)
+        let text = a["text"] as! String
+        try Input.type(text) { typed in
+            if typed > 0, window != nil { desk.settle() }
+            do {
+                if desk.secret() { throw Refused("password field") }
+                try hold(window, keys: true)
+            } catch let no as Refused { throw Refused(cut(typed, of: text.count, no.why)) }
+        }
         return did("type_text", "Typed. What the field holds now was not read.")
     },
     Tool(name: "press_key", about: "Press a key or a combination, such as Return, cmd+s or cmd+shift+t." + FOCUS, reads: false, props: with(WINDOW, ["key": S]), needs: ["key"]) { a in

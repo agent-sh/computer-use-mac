@@ -29,6 +29,8 @@ A new web page leaves the caret in the address bar. `typing.target` names the pa
 
 `type_text` and `set_value` refuse password fields. An empty text only checks for one. A click or a drag puts the pointer back where it was.
 
+The focus is checked again and again while a long text is typed. When the window loses it, or a password field takes it, typing stops, and the error tells how many characters went out.
+
 ## Differences from Linux
 
 - Places are screen points, not pixels of a full screenshot. `x` in a picture is `bounds.x + x / scale` on the screen. `relative` counts from the corner of the window's picture.

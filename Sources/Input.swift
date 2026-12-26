@@ -49,9 +49,15 @@ enum Input {
         return true
     }
 
-    static func type(_ text: String) {
-        for ch in text {
+    /// `hold` hears how many characters went out, and ends the typing by throwing. It is asked first, then every 50 characters,
+    /// and after every Return and Tab, which may open another window or go to the next field.
+    static func type(_ text: String, hold: (Int) throws -> Void) rethrows {
+        try hold(0)
+        var next = 50
+        for (n, ch) in text.enumerated() {
+            if n >= next { try hold(n); next = n + 50 }
             if ch.isNewline { stroke(kVK_Return, []) } else { stroke(0, [], String(ch)) }
+            if ch.isNewline || ch == "\t" { next = n + 1 }
             usleep(1200)
         }
     }

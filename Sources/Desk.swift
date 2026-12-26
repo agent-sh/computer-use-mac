@@ -114,6 +114,12 @@ final class Desk {
         return (now.hidden ? nil : now.lead.flatMap { focused($0.pid) }?.1, now.hidden)
     }
 
+    /// An app that is still busy with many words answers late. That is not a lost focus, so give it up to 3 seconds.
+    func settle() {
+        let end = Date().addingTimeInterval(3)
+        while case let now = focus(), now.window == nil, !now.hidden, Date() < end { usleep(50000) }
+    }
+
     /// The window asked for, or the focused one.
     func find(_ id: Int?) throws -> Win {
         if let lead = lead(), let (ax, top) = focused(lead.pid), id == nil || id == top {

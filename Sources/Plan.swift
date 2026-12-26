@@ -83,6 +83,12 @@ func leading(_ now: App?, before: App?, hidden: String) -> App? {
 /// Would keys go to the hidden app? `keys` is the app that takes them, if known. A panel can take them while another app is in front.
 func taken(front: String?, keys: String?, hidden: String) -> Bool { !hidden.isEmpty && (front == hidden || keys == hidden) }
 
+/// Why typing ended after `typed` characters. A call that sent nothing keeps its own words.
+func cut(_ typed: Int, of all: Int, _ why: String) -> String {
+    if typed == 0 { return why }
+    return "Typed \(typed) of \(all) characters, then stopped: \(why.replacingOccurrences(of: "Nothing was sent.", with: "The last ones may have gone elsewhere."))"
+}
+
 /// Screens in reading order: rows from top to bottom, each from left to right.
 func reading(_ frames: [CGRect]) -> [Int] {
     var rows: [(end: CGFloat, items: [Int])] = []

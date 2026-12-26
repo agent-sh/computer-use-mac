@@ -15,6 +15,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
     static func main() {
         arguments()
         windows()
+        typed()
         hidden()
         screens()
         actions()
@@ -54,6 +55,13 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(why { try hold(7, focused: 7) } == nil && why { try hold(nil, focused: 7) } == nil, "input for the focused window goes out")
         expect(why { try hold(7, focused: 8) }?.contains("Nothing was sent") == true, "input for another window does not")
         expect(why { try hold(7, focused: nil) }?.contains("Nothing was sent") == true, "nor when nothing is focused")
+    }
+
+    static func typed() {
+        let no = why { try hold(7, focused: 8) }!
+        expect(cut(0, of: 900, no) == no, "a text that was refused at once keeps the reason")
+        expect(cut(150, of: 900, no).contains("150 of 900") && !cut(150, of: 900, no).contains("Nothing was sent"), "one that was cut tells how much of it went out")
+        expect(cut(150, of: 900, "password field") == "Typed 150 of 900 characters, then stopped: password field", "also when a password field came up")
     }
 
     static func hidden() {
