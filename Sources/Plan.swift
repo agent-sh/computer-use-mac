@@ -52,7 +52,8 @@ func named(_ a: J, in list: @autoclosure () -> [J]) throws -> Int? {
         guard windows.filter({ $0["pid"] as? Int == pid }).count < 2 else { throw Refused("pid \(pid) has several windows. Use window_id.") }
         return try first("pid \(pid)") { $0["pid"] as? Int == pid }
     }
-    if let app = (a["app_id"] as? String)?.lowercased() {
+    // list_windows gives an empty app_id to every app without a bundle id, so it names none of them.
+    if let app = (a["app_id"] as? String)?.lowercased(), !app.isEmpty {
         let all = Set(windows.compactMap { ($0["app_id"] as? String)?.lowercased() })
         if all.contains(app) { return try first("app_id \(app)") { ($0["app_id"] as? String)?.lowercased() == app } }
         let ends = app.contains(".") ? [] : all.filter { $0.split(separator: ".").last.map(String.init) == app }
@@ -63,7 +64,7 @@ func named(_ a: J, in list: @autoclosure () -> [J]) throws -> Int? {
         guard !title.isEmpty else { throw Refused("The title is empty.") }
         return try first("the title") { ($0["title"] as? String ?? "").range(of: title, options: .caseInsensitive) != nil }
     }
-    return nil
+    throw Refused("The app_id is empty. Use window_id.")
 }
 
 /// What a picture of the focused window takes in: the window with its sheets and its app's open menus. `list` is the system's, front to back,

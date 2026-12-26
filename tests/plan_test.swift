@@ -64,6 +64,10 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(why { try named(["app_id": "x.Mail"], in: all) } != nil, "a dotted id is never cut")
         expect(pick(["title": "LIST"]) == 7 && pick(["window_title": "new"]) == 9, "a part of the title is enough")
         expect(why { try named(["title": "nothing"], in: all) } != nil, "no match is refused")
+        let plain = all + [["window_id": 11, "pid": 4, "app_id": "", "title": "A script"], ["window_id": 12, "pid": 5, "app_id": "", "title": "A game"]] as [J]
+        expect((try? named(["app_id": "com.example.Notes"], in: plain)) == 7, "apps without an id do not matter to one that has it")
+        expect(why { try named(["app_id": ""], in: plain) }?.contains("app_id is empty") == true, "an empty app_id does not name one of them")
+        expect((try? named(["app_id": "", "title": "Inbox"], in: plain)) == 8 && (try? named(["app_id": "", "window_id": 9], in: plain)) == 9 && (try? named(["app_id": "", "pid": 1], in: plain)) == 7, "and does not stand in the way of another name")
         expect(why { try named([:], in: all) } == nil && pick([:]) == nil, "no name is no window")
         expect(why { try hold(7, focused: 7) } == nil && why { try hold(nil, focused: 7) } == nil, "input for the focused window goes out")
         expect(why { try hold(7, focused: 8) }?.contains("Nothing was sent") == true, "input for another window does not")
