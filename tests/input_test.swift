@@ -109,6 +109,8 @@ let asked = Input.layout
         keys()
         sent = []
         expect(!Input.key("cmd+nothing") && sent.isEmpty, "an unknown key sends nothing")
+        expect(meaning("_", "US") == "_" && meaning("cmd+_", "US") == meaning("cmd+-", "US") && press("cmd+_", "US")?.flags.contains(.maskShift) == true, "the sign _ is shift and the key it is on")
+        expect(press("page_down", "US") != nil && press("back_space", "US") != nil, "and a name may be written with one")
         if failed { exit(1) }
     }
 

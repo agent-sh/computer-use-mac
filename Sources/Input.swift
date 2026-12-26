@@ -82,7 +82,7 @@ enum Input {
 
     /// "cmd+shift+t". A key it does not know, or that the layout in use does not have, sends nothing.
     static func key(_ chord: String) -> Bool {
-        var names = chord.lowercased().split(separator: "+", omittingEmptySubsequences: true).map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "_", with: "") }
+        var names = chord.lowercased().split(separator: "+", omittingEmptySubsequences: true).map { $0.trimmingCharacters(in: .whitespaces) }.map { $0 == "_" ? $0 : $0.replacingOccurrences(of: "_", with: "") }
         if chord.hasSuffix("+") { names.append("+") }
         guard let last = names.last, names.dropLast().allSatisfy({ mods[$0] != nil }) else { return false }
         let held = names.dropLast().reduce(into: CGEventFlags()) { $0.insert(mods[$1]!) }
