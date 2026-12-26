@@ -423,7 +423,8 @@ final class Desk {
         let scrolled = AXUIElementPerformAction(e, "AXScrollToVisible" as CFString)
         // What cannot be scrolled may be this thin by itself.
         if scrolled == .actionUnsupported, let p = place(least: 1) { return (p, false) }
-        if scrolled == .success {
+        // An app that is busy with it answers late. It may still get there.
+        if scrolled == .success || scrolled == .cannotComplete {
             // Some views glide there, so look until the place is the same twice.
             let end = Date().addingTimeInterval(1)
             while Date() < end {
