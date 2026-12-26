@@ -63,6 +63,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(why { try named(["app_id": "notes"], in: all) }?.contains("several apps") == true, "an ending of two apps is refused")
         expect(why { try named(["app_id": "x.Mail"], in: all) } != nil, "a dotted id is never cut")
         expect(pick(["title": "LIST"]) == 7 && pick(["window_title": "new"]) == 9, "a part of the title is enough")
+        expect((try? named(["title": "other"], in: [["window_id": 6, "title": "Another one"], ["window_id": 5, "title": "On the other hand"]] + all)) == 10, "but a window with exactly that title comes before one that has it inside")
         expect(why { try named(["title": "nothing"], in: all) } != nil, "no match is refused")
         let plain = all + [["window_id": 11, "pid": 4, "app_id": "", "title": "A script"], ["window_id": 12, "pid": 5, "app_id": "", "title": "A game"]] as [J]
         expect((try? named(["app_id": "com.example.Notes"], in: plain)) == 7, "apps without an id do not matter to one that has it")

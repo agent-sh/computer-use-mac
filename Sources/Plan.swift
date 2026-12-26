@@ -62,7 +62,12 @@ func named(_ a: J, in list: @autoclosure () -> [J]) throws -> Int? {
     }
     if let title = (a["title"] ?? a["window_title"]) as? String {
         guard !title.isEmpty else { throw Refused("The title is empty.") }
-        return try first("the title") { ($0["title"] as? String ?? "").range(of: title, options: .caseInsensitive) != nil }
+        // "Notes" is the window called that, even while "Meeting notes" is in front of it.
+        let exact = windows.contains { ($0["title"] as? String)?.caseInsensitiveCompare(title) == .orderedSame }
+        return try first("the title") {
+            let its = $0["title"] as? String ?? ""
+            return exact ? its.caseInsensitiveCompare(title) == .orderedSame : its.range(of: title, options: .caseInsensitive) != nil
+        }
     }
     throw Refused("The app_id is empty. Use window_id.")
 }

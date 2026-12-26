@@ -19,7 +19,7 @@ An MCP server that lets an agent see and use the windows of a Mac. It is the Mac
 | `run_batch` | several steps in order, up to the first error |
 | `doctor` | the permissions it has |
 
-A window is named by `window_id`, `pid`, `app_id` or a part of its title (`title`, or `window_title` for the pointer and element tools). It can be read and pictured while other windows cover it. The menus come along only for the focused one.
+A window is named by `window_id`, `pid`, `app_id` or a part of its title (`title`, or `window_title` for the pointer and element tools); a window with exactly that title comes first. It can be read and pictured while other windows cover it. The menus come along only for the focused one.
 
 Input needs the focus. When a call names a window, or an element of one, the focus is checked right before anything goes out. If it is elsewhere, the call is refused and nothing is sent. The server never raises a window by itself: use `activate_window`. `perform_action` and `set_value` do not need the focus.
 

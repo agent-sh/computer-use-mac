@@ -106,7 +106,7 @@ let tools: [Tool] = [
         let (facts, image) = try desk.picture(try desk.find(id), monitor: nil, shape(a))
         return (facts, [image])
     },
-    Tool(name: "activate_window", about: "Bring a window to the front and give it the focus. Name it by window_id, pid, app_id or a part of its title.", reads: false, props: WINDOW, needs: []) { a in
+    Tool(name: "activate_window", about: "Bring a window to the front and give it the focus. Name it by window_id, pid, app_id or a part of its title. A window with exactly that title comes first.", reads: false, props: WINDOW, needs: []) { a in
         try ready()
         guard let id = try target(a) else { throw Refused("Name a window.") }
         return (try desk.activate(id), [])
