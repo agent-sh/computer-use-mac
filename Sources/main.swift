@@ -227,7 +227,10 @@ func call(_ params: J) -> J {
 
 func serve() {
     while let line = inbox.next() {
-        guard let m = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? J else { continue }
+        guard let m = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? J else {
+            if let answer = unread(line) { send(answer) }
+            continue
+        }
         guard let id = m["id"] else { continue }
         var answer: J = ["jsonrpc": "2.0", "id": id]
         switch m["method"] as? String {

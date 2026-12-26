@@ -25,6 +25,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         scrolling()
         requests()
         batches()
+        answers()
         if failed { exit(1) }
     }
 
@@ -213,5 +214,14 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         for s in [#"{"steps":[]}"#, #"{"steps":[1]}"#, #"{"steps":[{"tool":"click"},{"tool":"click","args":"x"}]}"#] {
             expect(why { try batch(json(s), pause: { _ in }, run: tool) } != nil && ran.isEmpty, "malformed steps run nothing: \(s)")
         }
+    }
+
+    static func answers() {
+        func error(_ line: String) -> J? { unread(line).flatMap { ($0["error"] as? J)?["code"] as? Int == -32700 ? $0 : nil } }
+        expect(error(#"{"id":7,"method":"ping","params":{"t":"\ud83d"}}"#)?["id"] as? Int == 7, "a request with half an emoji is told so")
+        expect(error(#"{"method":"ping","params":{"t":[1e999]},"id":"a"}"#)?["id"] as? String == "a", "also one with a number that is too big")
+        expect(error(#"{"id":7,"method":"#)?["id"] is NSNull && error("hello")?["id"] is NSNull, "a line that has no id to be found gets none")
+        expect(["[]", #"[{"id":7,"method":"ping"}]"#, "7"].allSatisfy { (unread($0)?["error"] as? J)?["code"] as? Int == -32600 && unread($0)?["id"] is NSNull }, "JSON that is not one request is told so")
+        expect(unread(#"{"method":"notifications/cancelled","params":{"reason":"\ud83d"}}"#) == nil && unread(" ") == nil, "a notification and an empty line get no answer")
     }
 }

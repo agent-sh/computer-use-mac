@@ -306,3 +306,28 @@ func batch(_ a: J, pause: (Int) -> Void, stopped: () -> Bool = { false }, run: (
     got["snapshot_id"] = latest
     return (got, images.suffix(2))
 }
+
+// ---- answers
+
+/// The answer to a line that cannot be read as a request, or nil when none is due. Without one its client would wait for nothing.
+func unread(_ line: String) -> J? {
+    struct Head: Decodable {
+        enum Key: CodingKey { case id }
+        var id: Any?
+        init(from decoder: Decoder) throws {
+            let all = try decoder.container(keyedBy: Key.self)
+            guard all.contains(.id) else { return }
+            id = try (try? all.decode(Int.self, forKey: .id)) ?? all.decode(String.self, forKey: .id)
+        }
+    }
+    if line.allSatisfy(\.isWhitespace) { return nil }
+    var id: Any = NSNull()
+    // This reads only the id, so what is wrong elsewhere in the line does not matter.
+    if let head = try? JSONDecoder().decode(Head.self, from: Data(line.utf8)) {
+        guard let its = head.id else { return nil }
+        id = its
+    }
+    let other = (try? JSONSerialization.jsonObject(with: Data(line.utf8), options: .fragmentsAllowed)) != nil
+    let error: J = other ? ["code": -32600, "message": "A request is one JSON object. Nothing was done."] : ["code": -32700, "message": "The request is not JSON that can be read. Nothing was done."]
+    return ["jsonrpc": "2.0", "id": id, "error": error]
+}
