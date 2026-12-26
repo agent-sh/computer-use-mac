@@ -156,11 +156,14 @@ enum Input {
     static func scroll(_ place: CGPoint?, _ dx: Double, _ dy: Double) {
         guard let p = place ?? CGEvent(source: nil)?.location else { return }
         borrow(p) {
-            let steps = 18
-            for i in 0..<steps {
-                // Quick at first, gentle at the end.
-                let part = Double(2 * (steps - i) - 1) / Double(steps * steps)
-                guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(-dy * part), wheel2: Int32(-dx * part), wheel3: 0) else { return }
+            let steps = 18, all = (x: -dx.rounded(.awayFromZero), y: -dy.rounded(.awayFromZero))
+            var gone = (x: Int32(0), y: Int32(0))
+            for i in 1...steps {
+                // Quick at first, gentle at the end. A wheel moves by whole points, so each step goes to where the wheel should be by then.
+                let left = Double(steps - i) / Double(steps), part = 1 - left * left
+                let next = (x: Int32((all.x * part).rounded()), y: Int32((all.y * part).rounded()))
+                guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: next.y - gone.y, wheel2: next.x - gone.x, wheel3: 0) else { return }
+                gone = next
                 e.location = p
                 e.flags = []
                 post(e)

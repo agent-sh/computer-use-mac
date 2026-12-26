@@ -63,6 +63,13 @@ let asked = Input.layout
         let way = sent.filter { $0.type == .leftMouseDragged }.map(\.location)
         expect(way.count > 10 && way.last == q && zip(way, way.dropFirst()).allSatisfy { $0.x < $1.x && $0.y > $1.y }, "moving all the way in between")
 
+        for (far, whole) in [(324, 324), (9, 9), (40, 40), (100, 100), (1, 1), (-7, -7), (0.4, 1), (0, 0)] as [(Double, Int64)] {
+            sent = []
+            Input.scroll(p, 0, far)
+            let went = sent.filter { $0.type == .scrollWheel }.map { -$0.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) }
+            expect(went.reduce(0, +) == whole && went.allSatisfy { $0 * whole >= 0 }, "a scroll by \(far) points goes \(went.reduce(0, +))")
+        }
+
         sent = []
         Input.scroll(p, 500, 0)
         let wheel = sent.filter { $0.type == .scrollWheel }
