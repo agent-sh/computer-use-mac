@@ -33,6 +33,8 @@ The focus is checked again and again while a long text is typed. When the window
 
 The pointer goes to the part of an element that shows. When none does, the element is scrolled into view first, or the call is refused if its app does not offer that.
 
+A client can stop a call with `notifications/cancelled`, or by closing the input. That ends a batch before its next step or in a pause, and a long text within about 50 characters. A click, a drag or a scroll that has begun is finished, so no button stays pressed. A cancelled call gets no answer. Once the input is closed, waiting calls are still answered, but nothing more is done on the desktop.
+
 ## Differences from Linux
 
 - Places are screen points, not pixels of a full screenshot. `x` in a picture is `bounds.x + x / scale` on the screen. `relative` counts from the corner of the window's picture.

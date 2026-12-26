@@ -36,6 +36,24 @@ check({t["name"] for t in tools} == {
     "perform_action", "set_value", "type_text", "press_key", "scroll", "run_batch",
 }, f"{len(tools)} tools")
 check("error" in rpc("nothing", {}), "an unknown method is an error")
+
+
+def pause(server, n):
+    params = {"name": "run_batch", "arguments": {"steps": [{"sleep_ms": 30000}]}}
+    print(json.dumps({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": params}), file=server.stdin, flush=True)
+    time.sleep(0.2)
+
+
+# A client can stop a call. These only wait, so there is nothing to undo.
+pause(p, "wait")
+print(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "wait"}}), file=p.stdin, flush=True)
+began = time.monotonic()
+rpc("ping", {})
+check(time.monotonic() - began < 5, "a cancelled batch ends at once and gets no answer")
+left = subprocess.Popen([sys.argv[1], "mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+pause(left, 1)
+left.stdin.close()
+check(left.wait(5) == 0, "a batch ends with its client, and so does the server")
 check(call("nothing").get("isError"), "an unknown tool is an error")
 check(call("click", element_index=0, snapshot_id="old").get("isError"), "an old snapshot is refused")
 

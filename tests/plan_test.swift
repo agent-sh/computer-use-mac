@@ -22,6 +22,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         actions()
         places()
         scrolling()
+        requests()
         batches()
         if failed { exit(1) }
     }
@@ -118,6 +119,40 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(far(#"{"direction":"Down"}"#) == [0, 500] && far(#"{"direction":"left","pages":-2}"#) == [-1000, 0], "a page is 500 points, whatever its sign")
         expect(far(#"{"direction":"up","pages":0}"#) == [0, -100], "at least one notch")
         expect(far("{}") == nil && far(#"{"direction":"up","pixels":1}"#) == nil && far(#"{"direction":"up","pages":101}"#) == nil, "no distance, two of them, or too far are refused")
+    }
+
+    static func requests() {
+        func ask(_ id: String) -> String { #"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call"}"# }
+        func cancel(_ id: String) -> String { #"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":\#(id)}}"# }
+        func later(_ act: @escaping () -> Void) { DispatchQueue.global().asyncAfter(deadline: .now() + 0.1, execute: act) }
+        var box = Inbox()
+        [ask("1"), "not json", ask("2"), ask("3"), cancel("2")].forEach(box.put)
+        expect(box.next() == ask("1") && box.next() == "not json" && box.next() == ask("3"), "requests come in their order, without one that was cancelled before it began")
+        [cancel("1"), cancel("9"), cancel(#""3""#), #"{"method":"notifications/cancelled"}"#].forEach(box.put)
+        expect(!box.stopped && box.ended(), "a cancel for a finished or unknown request, or for none, is ignored")
+        later { box.put(ask(#""a""#)) }
+        expect(box.next() == ask(#""a""#), "the next one is waited for")
+        box.put(cancel(#""a""#))
+        expect(box.stopped && !box.ended(), "a cancelled call should end and gets no answer")
+        box.put(ask("4"))
+        expect(box.next() == ask("4") && !box.stopped && box.ended(), "the one after it is not touched")
+
+        for (how, act) in [("cancel", { box.put(cancel("5")) }), ("closed input", { box.close() })] {
+            box = Inbox()
+            box.put(ask("5"))
+            box.put(ask("6"))
+            _ = box.next()
+            var ran: [String] = []
+            let began = Date()
+            later(act)
+            let got = try! batch(json(#"{"stop_on_error":false,"steps":[{"tool":"first"},{"sleep_ms":30000},{"tool":"second"},{"tool":"third"}]}"#), pause: box.pause, stopped: { box.stopped }) { ran.append($0 + "\($1.count)"); return [:] }.0
+            expect(Date().timeIntervalSince(began) < 5 && ran == ["first0"] && got["ok"] as? Bool == false, "a \(how) ends a batch in its pause, and no later step runs")
+            expect(box.ended() == (how != "cancel") && box.next() == ask("6"), "what still waits is taken after a \(how)")
+        }
+        expect(box.stopped && box.next() == nil, "a closed input is the end")
+        let began = Date()
+        Inbox().pause(50)
+        expect((0.05..<2).contains(Date().timeIntervalSince(began)), "a pause that nobody ends is as long as asked")
     }
 
     static func batches() {

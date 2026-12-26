@@ -147,12 +147,76 @@ func aim(at f: CGRect, in clip: CGRect, on screens: [CGRect] = [.infinite]) -> C
     return parts.max { $0.width * $0.height < $1.width * $1.height }.map { CGPoint(x: $0.midX, y: $0.midY) }
 }
 
+// ---- requests
+
+/// The lines of the client in their order, and whether it still wants the call that runs. One thread puts lines in, another takes them out.
+final class Inbox {
+    private let turn = NSCondition()
+    private var waiting: [(line: String, id: NSObject?)] = [], running: NSObject?, cancelled = false, closed = false
+
+    /// notifications/cancelled ends the request it names, or drops it when it has not begun. One that names no such request is ignored, as MCP asks.
+    func put(_ line: String) {
+        let m = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? J
+        turn.lock()
+        defer { turn.unlock() }
+        if m?["method"] as? String == "notifications/cancelled" {
+            guard let id = (m?["params"] as? J)?["requestId"] as? NSObject else { return }
+            waiting.removeAll { $0.id == id }
+            if running == id { cancelled = true }
+        } else { waiting.append((line, m?["id"] as? NSObject)) }
+        turn.broadcast()
+    }
+
+    /// The client closed its end, which is how it shuts a server down.
+    func close() {
+        turn.lock()
+        defer { turn.unlock() }
+        closed = true
+        turn.broadcast()
+    }
+
+    /// The next line, once there is one, or nil when the client has closed its end and none is left.
+    func next() -> String? {
+        turn.lock()
+        defer { turn.unlock() }
+        while waiting.isEmpty, !closed { turn.wait() }
+        guard !waiting.isEmpty else { return nil }
+        let first = waiting.removeFirst()
+        running = first.id
+        cancelled = false
+        return first.line
+    }
+
+    /// Should the call that runs end?
+    var stopped: Bool {
+        turn.lock()
+        defer { turn.unlock() }
+        return cancelled || closed
+    }
+
+    /// The call is over. Does the client still want its answer? A cancelled request must get none.
+    func ended() -> Bool {
+        turn.lock()
+        defer { turn.unlock() }
+        running = nil
+        return !cancelled
+    }
+
+    /// Wait, but not longer than the call may run.
+    func pause(_ ms: Int) {
+        let end = Date().addingTimeInterval(Double(ms) / 1000)
+        turn.lock()
+        defer { turn.unlock() }
+        while !cancelled, !closed, turn.wait(until: end) {}
+    }
+}
+
 // ---- batches
 
 let STEP: J = ["tool": ["type": "string"], "args": ["type": "object"], "sleep_ms": ["type": "integer"]]
 
-/// Run steps strictly in order and stop at the first that fails. `run` answers like tools/call does.
-func batch(_ a: J, pause: (Int) -> Void, run: (String, J) -> J) throws -> (J, [J]) {
+/// Run steps strictly in order and stop at the first that fails, or once `stopped` is true. `run` answers like tools/call does.
+func batch(_ a: J, pause: (Int) -> Void, stopped: () -> Bool = { false }, run: (String, J) -> J) throws -> (J, [J]) {
     guard let steps = (a["steps"] as? [J])?.map(given), (1...100).contains(steps.count) else { throw Refused("steps must be 1 to 100 objects.") }
     for (i, s) in steps.enumerated() {
         if let why = wrong(s, props: STEP, needs: []) { throw Refused("Step \(i): \(why) Nothing was run.") }
@@ -162,6 +226,11 @@ func batch(_ a: J, pause: (Int) -> Void, run: (String, J) -> J) throws -> (J, [J
     var results: [J] = [], images: [J] = [], latest: String?, allOK = true
     for (i, s) in steps.enumerated() {
         let tool = s["tool"] as? String ?? "", ms = s["sleep_ms"] as? Int
+        if stopped() {
+            results.append(["step": i, "action": tool.isEmpty ? "sleep" : tool, "ok": false, "error": "The client ended the call."])
+            allOK = false
+            break
+        }
         if tool.isEmpty, let ms {
             let ms = max(0, min(ms, 30000))
             pause(ms)

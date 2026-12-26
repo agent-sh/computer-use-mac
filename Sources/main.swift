@@ -3,7 +3,7 @@ import AppKit
 // computer-use-mac: see and use the windows of a Mac, over MCP. Tool names and results follow computer-use-linux.
 
 let VERSION = "0.2.0"
-let desk = Desk()
+let desk = Desk(), inbox = Inbox()
 
 func doctor() -> J {
     ["accessibility": AXIsProcessTrusted(), "screen_recording": CGPreflightScreenCaptureAccess(), "version": VERSION,
@@ -34,6 +34,7 @@ func meant(_ a: J) throws -> Int? {
 /// Call this last before input goes out. The focus may have moved since the call began.
 /// `keys` holds also what names no window, because keys go wherever the focus is.
 func hold(_ window: Int?, keys: Bool = false) throws {
+    if inbox.stopped { throw Refused("The client ended the call. Nothing was sent.") }
     guard window != nil || keys else { return }
     let now = desk.focus()
     try hold(window, focused: now.window, hidden: now.hidden)
@@ -195,9 +196,9 @@ let tools: [Tool] = [
         Input.scroll(place, far.dx, far.dy)
         return did("scroll", "Scrolled.")
     },
-    Tool(name: "run_batch", about: "Run up to 100 steps strictly in order. A step is a tool with its args, or sleep_ms. It stops at the first step that fails unless stop_on_error is false. Steps with an element_index and no snapshot_id get the latest one unless auto_snapshot_id is false. Returns every step's result and the last 2 pictures.", reads: false,
+    Tool(name: "run_batch", about: "Run up to 100 steps strictly in order. A step is a tool with its args, or sleep_ms. It stops at the first step that fails unless stop_on_error is false, and when the client cancels the call. Steps with an element_index and no snapshot_id get the latest one unless auto_snapshot_id is false. Returns every step's result and the last 2 pictures.", reads: false,
          props: ["steps": ["type": "array", "minItems": 1, "maxItems": 100, "items": ["type": "object", "properties": STEP] as J] as J, "delay_ms": I, "stop_on_error": B, "auto_snapshot_id": B], needs: ["steps"]) { a in
-        try batch(a, pause: { usleep(UInt32($0) * 1000) }, run: { call(["name": $0, "arguments": $1]) })
+        try batch(a, pause: inbox.pause, stopped: { inbox.stopped }, run: { call(["name": $0, "arguments": $1]) })
     },
 ]
 
@@ -211,6 +212,8 @@ func call(_ params: J) -> J {
     guard let tool = tools.first(where: { $0.name == params["name"] as? String }) else { return failed("Unknown tool.") }
     if let why = wrong(a, props: tool.props, needs: tool.needs) { return failed(why) }
     do {
+        let looks = tool.reads || tool.name == "screenshot" && !isTrue(a["raise_window"])
+        if !looks, inbox.stopped { throw Refused("The client ended the call. Nothing was done.") }
         let (facts, images) = try tool.run(a)
         var got: J = ["content": images + [["type": "text", "text": text(facts)]], "structuredContent": facts]
         // An element that does not offer an action is an answer, not an error.
@@ -223,7 +226,7 @@ func call(_ params: J) -> J {
 }
 
 func serve() {
-    while let line = readLine() {
+    while let line = inbox.next() {
         guard let m = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? J else { continue }
         guard let id = m["id"] else { continue }
         var answer: J = ["jsonrpc": "2.0", "id": id]
@@ -236,7 +239,7 @@ func serve() {
         case "tools/call": answer["result"] = autoreleasepool { call(m["params"] as? J ?? [:]) }
         default: answer["error"] = ["code": -32601, "message": "Unknown method."] as J
         }
-        send(answer)
+        if inbox.ended() { send(answer) }
     }
     exit(0)
 }
@@ -244,6 +247,10 @@ func serve() {
 switch CommandLine.arguments.dropFirst().first {
 case "mcp":
     signal(SIGPIPE, SIG_IGN)
+    Thread.detachNewThread {
+        while let line = readLine() { autoreleasepool { inbox.put(line) } }
+        inbox.close()
+    }
     Thread.detachNewThread { serve() }
     RunLoop.main.add(Port(), forMode: .default)  // the list of running apps stays current only while this runs
     while true { RunLoop.main.run(mode: .default, before: .distantFuture) }
