@@ -210,6 +210,20 @@ func aim(at f: CGRect, in clip: CGRect, on screens: [CGRect] = [.infinite], leas
     return parts.max { $0.width * $0.height < $1.width * $1.height }.map { CGPoint(x: $0.midX, y: $0.midY) }
 }
 
+/// What an element can show in: its window, and each scroll area around it. `above` is what lies around it, the nearest first.
+/// A popover, a sheet or an open menu lies over its window, so what is around that does not hide it. A web page has menus too, but those scroll with it.
+/// Without the `whole` way up to the window it is not known which kind a menu is, so the window counts.
+func sight(through above: [(role: String, frame: CGRect)], in window: CGRect, whole: Bool = true) -> CGRect {
+    let page = whole ? above.lastIndex { $0.role == "AXWebArea" } ?? -1 : above.count
+    var area = CGRect.infinite
+    for (i, (role, frame)) in above.enumerated() {
+        let over = i > page && ["AXPopover", "AXSheet", "AXMenu"].contains(role)
+        if over || role == "AXScrollArea", frame.width > 0, frame.height > 0 { area = area.intersection(frame) }
+        if over { return area.isInfinite ? window : area }
+    }
+    return area.intersection(window)
+}
+
 // ---- requests
 
 /// The lines of the client in their order, and whether it still wants the call that runs. One thread puts lines in, another takes them out.

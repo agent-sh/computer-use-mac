@@ -402,18 +402,16 @@ final class Desk {
         return (true, "The value was set and read back.")
     }
 
-    /// What an element can show in: its window, and each scroll area around it.
+    /// What an element can show in.
     private static func clip(_ e: AXUIElement, in window: AXUIElement) -> CGRect {
-        var area = frame(window), at = e
+        var above: [(role: String, frame: CGRect)] = [], at = e, whole = false
         for _ in 0..<60 {
-            guard let up = element(attr(at, kAXParentAttribute)), up != window else { break }
-            if attr(up, kAXRoleAttribute) as? String == kAXScrollAreaRole {
-                let f = frame(up)
-                if f.width > 0, f.height > 0 { area = area.intersection(f) }
-            }
+            guard let up = element(attr(at, kAXParentAttribute)) else { break }
+            if up == window { whole = true; break }
+            above.append((attr(up, kAXRoleAttribute) as? String ?? "", frame(up)))
             at = up
         }
-        return area
+        return sight(through: above, in: frame(window), whole: whole)
     }
 
     /// Where the pointer goes for an element. One that is out of sight is scrolled into view first, and `moved` tells so.
@@ -423,7 +421,7 @@ final class Desk {
         if let p = place() { return (p, false) }
         var last: CGPoint?
         let scrolled = AXUIElementPerformAction(e, "AXScrollToVisible" as CFString)
-        // What cannot be scrolled may be a line that is this thin, such as the divider of a split view.
+        // What cannot be scrolled may be this thin by itself.
         if scrolled == .actionUnsupported, let p = place(least: 1) { return (p, false) }
         if scrolled == .success {
             // Some views glide there, so look until the place is the same twice.
