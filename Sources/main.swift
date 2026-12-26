@@ -54,6 +54,13 @@ func point(_ a: J, _ window: Int?) throws -> CGPoint? {
     return CGPoint(x: corner.x + x, y: corner.y + y)
 }
 
+/// The place of the element that a call names. It may be scrolled into view for that, so its window must have the focus already.
+func center(_ a: J, _ window: Int?) throws -> (place: CGPoint, moved: Bool)? {
+    guard let n = int(a, "element_index") else { return nil }
+    try hold(window)
+    return try desk.center(a["snapshot_id"] as? String, n)
+}
+
 func shape(_ a: J) -> Desk.Shape {
     let long = num(a, "max_size") ?? 1568
     return Desk.Shape(width: max(16, num(a, "max_width") ?? long), height: max(16, num(a, "max_height") ?? long), quality: max(1, min(95, int(a, "quality") ?? 80)), png: low(a, "format") == "png")
@@ -114,7 +121,7 @@ let tools: [Tool] = [
         guard let id = try target(a) else { throw Refused("Name a window.") }
         return (try desk.place(id, size: CGSize(width: num(a, "width")!, height: num(a, "height")!)), [])
     },
-    Tool(name: "click", about: "Click an element, or a place in screen points. relative counts x and y from the corner of the named window's picture. A plain left click on an element that offers a press action uses that, without moving the pointer. The pointer is put back where it was. An element's own window must have the focus." + FOCUS, reads: false,
+    Tool(name: "click", about: "Click an element, or a place in screen points. relative counts x and y from the corner of the named window's picture. A plain left click on an element that offers a press action uses that, without moving the pointer. For any other click, one that is out of sight is scrolled into view first. The pointer is put back where it was. An element's own window must have the focus." + FOCUS, reads: false,
          props: with(with(ELEMENT, ITS_WINDOW), ["x": N, "y": N, "relative": B, "button": oneOf("left", "right", "middle"), "click_count": I]), needs: []) { a in
         try ready()
         var a = a
@@ -124,10 +131,11 @@ let tools: [Tool] = [
             try hold(window)
             if try desk.press(shot, n) { return did("click", "Pressed.", ["how": "press"]) }
         }
-        guard let p = try point(a, window) ?? int(a, "element_index").map({ try desk.center(shot, $0) }) else { throw Refused("Give element_index, or x and y.") }
+        let its = try center(a, window)
+        guard let p = try its?.place ?? point(a, window) else { throw Refused("Give element_index, or x and y.") }
         try hold(window, at: [p])
         Input.click(p, button, times)
-        return did("click", "Clicked.", ["how": "pointer"])
+        return did("click", its?.moved == true ? "Scrolled into view and clicked." : "Clicked.", ["how": "pointer"])
     },
     Tool(name: "drag", about: "Drag with the left button from one place to another, in screen points. The pointer is put back where it was." + FOCUS, reads: false,
          props: with(ITS_WINDOW, ["start_x": N, "start_y": N, "end_x": N, "end_y": N]), needs: ["start_x", "start_y", "end_x", "end_y"]) { a in
@@ -182,7 +190,7 @@ let tools: [Tool] = [
         var a = a
         if a["x"] != nil || a["y"] != nil { a["element_index"] = nil }
         let window = try meant(a)
-        let place = try point(a, window) ?? int(a, "element_index").map { try desk.center(a["snapshot_id"] as? String, $0) } ?? window.map { try desk.middle($0) } ?? CGEvent(source: nil)?.location
+        let place = try center(a, window)?.place ?? point(a, window) ?? window.map { try desk.middle($0) } ?? CGEvent(source: nil)?.location
         try hold(window, at: [place].compactMap { $0 })
         Input.scroll(place, far.dx, far.dy)
         return did("scroll", "Scrolled.")

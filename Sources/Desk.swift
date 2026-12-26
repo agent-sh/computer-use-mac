@@ -410,11 +410,24 @@ final class Desk {
         return area
     }
 
-    /// Where the pointer goes for an element.
-    func center(_ shot: String?, _ n: Int) throws -> CGPoint {
-        let e = try pick(shot, n), window = menus.contains(n) ? nil : around  // a menu lies outside its window
-        guard let p = aim(at: Self.frame(e), in: window.map { Self.clip(e, in: $0) } ?? .infinite, on: Self.screens().map(\.frame)) else { throw Refused("The element is out of sight. Nothing was sent.") }
-        return p
+    /// Where the pointer goes for an element. One that is out of sight is scrolled into view first, and `moved` tells so.
+    func center(_ shot: String?, _ n: Int) throws -> (place: CGPoint, moved: Bool) {
+        let e = try pick(shot, n), screens = Self.screens().map(\.frame), window = menus.contains(n) ? nil : around  // a menu lies outside its window
+        func place() -> CGPoint? { aim(at: Self.frame(e), in: window.map { Self.clip(e, in: $0) } ?? .infinite, on: screens) }
+        if let p = place() { return (p, false) }
+        var last: CGPoint?
+        if AXUIElementPerformAction(e, "AXScrollToVisible" as CFString) == .success {
+            // Some views glide there, so look until the place is the same twice.
+            let end = Date().addingTimeInterval(1)
+            while Date() < end {
+                usleep(50000)
+                let p = place()
+                if p != nil, p == last { break }
+                last = p
+            }
+        }
+        guard let last else { throw Refused("The element is out of sight and could not be scrolled into view. Nothing was sent.") }
+        return (last, true)
     }
 
     func focus(_ shot: String?, _ n: Int) throws -> Bool {

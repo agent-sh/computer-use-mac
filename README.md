@@ -31,7 +31,7 @@ A new web page leaves the caret in the address bar. `typing.target` names the pa
 
 The focus is checked again and again while a long text is typed. When the window loses it, or a password field takes it, typing stops, and the error tells how many characters went out.
 
-The pointer goes to the part of an element that shows. When none does, the call is refused.
+The pointer goes to the part of an element that shows. When none does, the element is scrolled into view first, or the call is refused if its app does not offer that.
 
 ## Differences from Linux
 
