@@ -13,6 +13,12 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
 
 @main enum Run {
     static func main() {
+        // An exception from the system ends the process it happens in, so answers() asks a copy of this one.
+        if CommandLine.arguments.last == "infinite" {
+            NSSetUncaughtExceptionHandler { _ in exit(3) }
+            print(text(["id": 7, "value": Double.infinity]))
+            return
+        }
         arguments()
         windows()
         typed()
@@ -217,6 +223,23 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
     }
 
     static func answers() {
+        func id(_ s: String) -> Int? { (try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? J)?["id"] as? Int }
+        expect(id(text(["id": 7, "title": "a\u{1F600}"])) == 7, "an answer goes out with its id")
+        expect(id(text(["id": 7, "title": NSString(characters: [0x61, 0xD83D], length: 2) as String])) == 7, "also when a title is cut inside an emoji")
+        let copy = Process(), out = Pipe()
+        copy.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        copy.arguments = ["infinite"]
+        copy.standardOutput = out
+        try! copy.run()
+        let said = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        copy.waitUntilExit()
+        expect(copy.terminationStatus == 0 && id(said) == 7, "and when a value is infinite, which must not end the server")
+        if copy.terminationStatus == 0 {
+            let got = json(text(["ok": true, "n": 2, "all": [["title": NSString(characters: [0x61, 0xD83D], length: 2) as String, "value": Double.nan, "next": "b"] as J]]))
+            let one = (got["all"] as? [J])?.first
+            expect(one?["title"] as? String == "a\u{FFFD}" && one?["value"] is NSNull && one?["next"] as? String == "b" && got["ok"] as? Bool == true && got["n"] as? Int == 2, "only what JSON cannot hold is replaced")
+        }
+
         func error(_ line: String) -> J? { unread(line).flatMap { ($0["error"] as? J)?["code"] as? Int == -32700 ? $0 : nil } }
         expect(error(#"{"id":7,"method":"ping","params":{"t":"\ud83d"}}"#)?["id"] as? Int == 7, "a request with half an emoji is told so")
         expect(error(#"{"method":"ping","params":{"t":[1e999]},"id":"a"}"#)?["id"] as? String == "a", "also one with a number that is too big")

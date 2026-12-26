@@ -309,6 +309,21 @@ func batch(_ a: J, pause: (Int) -> Void, stopped: () -> Bool = { false }, run: (
 
 // ---- answers
 
+/// An answer as JSON. An app may report what JSON cannot hold: a title cut inside an emoji, or a number without an end. Those are replaced, so the rest still arrives.
+func text(_ v: Any) -> String {
+    func clean(_ v: Any) -> Any {
+        switch v {
+        case let v as J: return v.mapValues(clean)
+        case let v as [Any]: return v.map(clean)
+        case let v as String: return String(decoding: v.utf16, as: UTF16.self)
+        default: return JSONSerialization.isValidJSONObject([v]) ? v : NSNull()
+        }
+    }
+    // It ends the process when asked to write what it cannot.
+    func written(_ v: Any) -> Data? { JSONSerialization.isValidJSONObject(v) ? try? JSONSerialization.data(withJSONObject: v) : nil }
+    return String(data: written(v) ?? written(clean(v)) ?? Data("{}".utf8), encoding: .utf8)!
+}
+
 /// The answer to a line that cannot be read as a request, or nil when none is due. Without one its client would wait for nothing.
 func unread(_ line: String) -> J? {
     struct Head: Decodable {
