@@ -165,7 +165,8 @@ let tools: [Tool] = [
     },
     Tool(name: "type_text", about: "Type text where the caret is, after focusing element_index if given. Password fields are refused. An empty text only checks for one. Typing stops when the window loses the focus or a password field takes it, and the error tells how many characters went out." + FOCUS, reads: false, props: with(with(ELEMENT, WINDOW), ["text": S]), needs: ["text"]) { a in
         try ready()
-        let window = try meant(a)
+        // Without a name the text is for the window that has the focus now, so typing stops when that one loses it.
+        let window = try meant(a) ?? desk.focus().window
         try hold(window, keys: true)
         if let n = int(a, "element_index"), try !desk.focus(a["snapshot_id"] as? String, n) { throw Refused("The element did not take the focus.") }
         let text = a["text"] as! String
