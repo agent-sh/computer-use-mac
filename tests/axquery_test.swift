@@ -277,6 +277,21 @@ func tempTestDir(_ name: String) -> URL {
         expect(byIdx[5]?["parent_index"] == nil, "node 5 collapsed parent_index through dropped heading 1 and doc 0 is nil")
         expect(byIdx[6]?["parent_index"] == nil, "node 6 collapsed parent_index is nil")
 
+        let original = AXUIElementCreateApplication(getpid())
+        let replacement = AXUIElementCreateSystemWide()
+        let moved = Snapshot(id: "moved", windowID: 8, pid: getpid(), elements: [replacement, original], nodes: [
+            makeNode(index: 0, role: "button", name: "Other", objectRef: "other"),
+            makeNode(index: 1, role: "button", name: "Save", objectRef: "save")
+        ])
+        let gone = Snapshot(id: "gone", windowID: 8, pid: getpid(), elements: [replacement], nodes: [moved.nodes[0]])
+        expect(SnapshotStore.waitMatch(in: moved, element: original, ref: nil, selector: nil) == 1, "a wait follows a reordered element")
+        expect(SnapshotStore.waitMatch(in: gone, element: original, ref: nil, selector: nil) == nil, "a replacement at the same index is not the original element")
+        expect(SnapshotStore.waitMatch(in: moved, element: nil, ref: "other", selector: ElementSelector(name: "Save")) == nil, "a selector cannot substitute for a different requested reference")
+
+        let clipped: J = ["index": 0, "role": "text box", "text": ["content": "part", "truncated": true, "character_count": 750] as J]
+        let (small, _, _) = store.project([clipped], interactiveOnly: false, detail: .minimal, maxBytes: 32_000)
+        expect((small.first?["text"] as? J)?["character_count"] as? Int == 750, "minimal keeps the full length of clipped text")
+
         // Detail levels: minimal < compact <= full.
         let (minNodes, _, _) = store.project(nodes, interactiveOnly: false, detail: .minimal, maxBytes: 32_000)
         let (cmpNodes, _, _) = store.project(nodes, interactiveOnly: false, detail: .compact, maxBytes: 32_000)

@@ -39,25 +39,6 @@ private final class AtomicFlag {
     }
 }
 
-private final class AtomicValue<T> {
-    private let lock = NSLock()
-    private var value: T
-
-    init(_ initial: T) { self.value = initial }
-
-    func get() -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return value
-    }
-
-    func set(_ next: T) {
-        lock.lock()
-        value = next
-        lock.unlock()
-    }
-}
-
 @main enum Run {
     static func main() {
         conditionsAndConstants()
@@ -194,10 +175,8 @@ private final class AtomicValue<T> {
 
         // 2. Changing state for 80ms, then calm for 100ms: must not trigger early.
         do {
-            let phase = AtomicValue<Int>(0)
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(35)) { phase.set(1) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(75)) { phase.set(2) }
-
+            // Derive revisions from monotonic time. A loaded runner can deliver
+            // two global queue callbacks together and in reverse order.
             let t0 = nowMs()
             let res = try waiter.wait(
                 pid: nil,
@@ -206,7 +185,10 @@ private final class AtomicValue<T> {
                 timeoutMs: 1500,
                 idleMs: 100,
                 stopped: { false },
-                probe: { ["revision": phase.get()] }
+                probe: {
+                    let elapsed = nowMs() - t0
+                    return ["revision": elapsed < 35 ? 0 : (elapsed < 75 ? 1 : 2)]
+                }
             )
             let dt = nowMs() - t0
             expect(
@@ -221,10 +203,7 @@ private final class AtomicValue<T> {
 
         // 3. Busy (nil then busy:true) followed by quiet.
         do {
-            let stage = AtomicValue<Int>(0) // 0=nil, 1=busy, 2=quiet
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(35)) { stage.set(1) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(70)) { stage.set(2) }
-
+            var probes = 0
             let t0 = nowMs()
             let res = try waiter.wait(
                 pid: nil,
@@ -234,11 +213,10 @@ private final class AtomicValue<T> {
                 idleMs: 90,
                 stopped: { false },
                 probe: {
-                    switch stage.get() {
-                    case 0: return nil
-                    case 1: return ["busy": true]
-                    default: return ["ready": true]
-                    }
+                    probes += 1
+                    if probes == 1 { return nil }
+                    if probes == 2 || nowMs() - t0 < 70 { return ["busy": true] }
+                    return ["ready": true]
                 }
             )
             let dt = nowMs() - t0
@@ -456,6 +434,7 @@ private final class AtomicValue<T> {
         // 4. Cancellation during .idle wait with Inbox integration: must wake in <30ms.
         do {
             let inbox = Inbox()
+            inbox.onCancel = { waiter.wake() }
             inbox.put(#"{"id":7,"method":"tools/call"}"#)
             _ = inbox.next()
             let flipped = AtomicFlag()

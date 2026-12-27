@@ -65,6 +65,15 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
             ["window_id": 10, "pid": 3, "app_id": "org.other.Notes", "title": "Other"],
         ]
         func pick(_ a: J) -> Int? { try? named(a, in: all) }
+        func windows(_ includeHidden: Bool) -> [J] {
+            includeHidden ? all + [["window_id": 42, "state": "minimized", "title": "Draft"] as J] : all
+        }
+        func wait(_ query: J) -> Int? {
+            (try? windowForWait(query, focused: 7, windows: windows))?["window_id"] as? Int
+        }
+        expect(wait(["window_id": 42]) == 42 && wait(["title": "Draft"]) == 42, "a minimized window still exists by id and title")
+        expect(wait(["window_id": 43]) == nil && wait(["title": "Closed"]) == nil, "absent windows stay absent despite other focused windows")
+        expect(wait([:]) == 7, "a window wait without a filter uses the focused window")
         expect(pick(["window_id": 9, "pid": 1]) == 9, "window_id comes first")
         expect(pick(["pid": 1]) == 7, "a pid with one window names it")
         expect(why { try named(["pid": 2], in: all) }?.contains("several windows") == true, "a pid with several does not")
@@ -280,6 +289,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
             case "get_app_state":
                 shots += 1
                 return ["content": [["type": "image", "data": "\(shots)"] as J], "structuredContent": ["snapshot_id": "\(shots)", "accessibility_tree": [1, 2, 3]] as J]
+            case "press_key": return ["structuredContent": ["ok": true, "window_id": 73] as J]
             case "refuse": return ["content": [["type": "text", "text": "no"] as J], "isError": true]
             case "decline": return ["content": [], "structuredContent": ["ok": false, "message": "not offered"] as J]
             default: return ["content": [], "structuredContent": ["ok": true] as J]
@@ -290,6 +300,10 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
             shots = 0
             return try! batch(json(s), pause: { ran.append("sleep \($0)") }, run: tool)
         }
+        let targeted = go(#"{"steps":[{"tool":"get_app_state"},{"tool":"press_key","args":{"title":"Notes"}},{"sleep_ms":5}]}"#).0
+        expect(targeted["window_id"] as? Int == 73, "post-batch observation uses the last target even after an older snapshot")
+        let explicit = go(#"{"steps":[{"tool":"click","args":{"window_id":31}},{"tool":"refuse"}]}"#).0
+        expect(explicit["window_id"] as? Int == 31, "an unsuccessful step preserves the last successful window")
         var (got, images) = go(#"{"steps":[{"tool":"click"},{"sleep_ms":5},{"tool":"refuse"},{"tool":"click"}]}"#)
         expect(ran == ["click", "sleep 5", "refuse"], "steps run in order and stop at the first error")
         let results = got["results"] as! [J]

@@ -564,7 +564,7 @@ final class SnapshotStore {
                 throw Refused("There is no such element (index \(idx)).")
             }
             if let ref = cleanRef {
-                guard let refIdx = lookupObjectRef(ref, in: snap), refIdx == idx else {
+                guard let refIdx = Self.lookupObjectRef(ref, in: snap), refIdx == idx else {
                     throw Refused("element_index \(idx) does not match object_ref \(ref).")
                 }
             }
@@ -572,7 +572,7 @@ final class SnapshotStore {
         }
 
         if let ref = cleanRef {
-            guard let idx = lookupObjectRef(ref, in: snap) else {
+            guard let idx = Self.lookupObjectRef(ref, in: snap) else {
                 throw Refused("No element matches object_ref \(ref) in snapshot \(snap.id).")
             }
             return (snap, idx)
@@ -599,7 +599,22 @@ final class SnapshotStore {
         throw Refused("Specify element_index, object_ref, or a selector (role, name, text, states).")
     }
 
-    private func lookupObjectRef(_ ref: String, in snap: Snapshot) -> Int? {
+    /// Follow the original AX element across reordering. A replacement at the same index is not a match.
+    static func waitMatch(in snap: Snapshot, element: AXUIElement?, ref: String?, selector: ElementSelector?) -> Int? {
+        let hits = selector.map { matchNodes(snap.nodes, selector: $0) }
+        let index: Int?
+        if let element {
+            index = snap.elements.firstIndex(of: element)
+        } else if let ref {
+            index = lookupObjectRef(ref, in: snap)
+        } else {
+            return hits?.first
+        }
+        guard let index, snap.nodes.indices.contains(index), hits?.contains(index) != false else { return nil }
+        return index
+    }
+
+    private static func lookupObjectRef(_ ref: String, in snap: Snapshot) -> Int? {
         if let idx = snap.objectRefs[ref] { return idx }
         for (i, node) in snap.nodes.enumerated() {
             if let nodeRef = node["object_ref"] as? String, nodeRef == ref {
@@ -765,6 +780,7 @@ final class SnapshotStore {
                 var compactText: J = [:]
                 if let content = t["content"] as? String { compactText["content"] = content }
                 if isTrue(t["truncated"]) { compactText["truncated"] = true }
+                if let count = t["character_count"] { compactText["character_count"] = count }
                 if !compactText.isEmpty { out["text"] = compactText }
             }
             if let val = node["value"] as? J, let cur = val["current"] {

@@ -108,6 +108,17 @@ func wrong(_ a: J, props: J, needs: [String]) -> String? {
 
 // ---- windows
 
+/// An explicit id in named() is a request, not evidence that a window exists.
+func windowForWait(_ a: J, focused: @autoclosure () -> Int?, windows: (Bool) -> [J]) throws -> J? {
+    let all = windows(true)
+    do {
+        guard let id = try named(a, in: all) ?? focused() else { return nil }
+        return all.first { $0["window_id"] as? Int == id }
+    } catch let error as Refused where error.why.hasPrefix("No window matches") {
+        return nil
+    }
+}
+
 /// The window a call names by window_id, pid, app_id, app_name_or_bundle_identifier or title, in that order, or nil when it names none.
 func named(_ a: J, in list: @autoclosure () -> [J]) throws -> Int? {
     if let id = a["window_id"] as? Int { return id }
@@ -654,7 +665,7 @@ func batch(_ a: J, pause: (Int) -> Void, stopped: () -> Bool = { false }, run: (
     }
     let delay = max(0, min(a["delay_ms"] as? Int ?? 0, 5000)), stops = a["stop_on_error"] as? Bool ?? true, passes = a["auto_snapshot_id"] as? Bool ?? true
     let began = Date()
-    var results: [J] = [], images: [J] = [], latest: String?, allOK = true
+    var results: [J] = [], images: [J] = [], latest: String?, lastWindow: Int?, allOK = true
     for (i, s) in steps.enumerated() {
         let tool = s["tool"] as? String ?? "", ms = s["sleep_ms"] as? Int
         if stopped() {
@@ -682,12 +693,18 @@ func batch(_ a: J, pause: (Int) -> Void, stopped: () -> Bool = { false }, run: (
             let needsShot = args["element_index"] != nil || args["element_identifier"] != nil || args["object_ref"] != nil || args["start_element_index"] != nil || args["end_element_index"] != nil
             if passes, let latest, needsShot, args["snapshot_id"] == nil { args["snapshot_id"] = latest }
             let got = run(tool, args), facts = got["structuredContent"] as? J, content = got["content"] as? [J] ?? []
-            latest = facts?["snapshot_id"] as? String ?? latest
             images += content.filter { $0["type"] as? String == "image" }
             if images.count > 2 { images.removeFirst(images.count - 2) }
             step["result"] = facts
             if isTrue(got["isError"]) || facts?["ok"] as? Bool == false {
                 why = facts?["error"] as? String ?? facts?["message"] as? String ?? content.compactMap { $0["text"] as? String }.first ?? "failed"
+            } else {
+                let id = facts?["window_id"] as? Int ?? args["window_id"] as? Int
+                if let id, id != lastWindow {
+                    lastWindow = id
+                    latest = nil
+                }
+                latest = facts?["snapshot_id"] as? String ?? latest
             }
         }
         step["ok"] = why == nil
@@ -708,6 +725,7 @@ func batch(_ a: J, pause: (Int) -> Void, stopped: () -> Bool = { false }, run: (
     }
     var got: J = ["ok": allOK, "completed_steps": results.count, "total_steps": steps.count, "elapsed_ms": Int(Date().timeIntervalSince(began) * 1000), "results": results]
     got["snapshot_id"] = latest
+    got["window_id"] = lastWindow
     return (got, images)
 }
 

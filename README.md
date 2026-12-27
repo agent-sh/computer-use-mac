@@ -59,7 +59,7 @@ Native zero-dependency Swift MCP server and `--json` CLI for observing and drivi
 
 Every mutating tool supports `screenshot_after` (`true`, `"window"`, `"screen"`), `include_tree`, `diff_against`, `annotate`, `screenshot_file_path`, and sizing/format options in a single turn. Capture failures never flip an action's `ok: true` to `false`; they populate `screenshot_error`.
 
-Elements can be targeted by `element_index` + `snapshot_id`, stable `element_identifier` (`object_ref`), or semantic selectors (`role`, `name`, `text`, `states`). Windows can be targeted by `window_id`, `pid`, `app_id`, `app_name_or_bundle_identifier`, or `title`/`window_title`.
+Elements can be targeted by `element_index` + `snapshot_id`, stable `element_identifier` (`object_ref`), or semantic selectors (`role`, `name`, `text`, `states`). A selector without a snapshot reads the current interface. An indexed element wait follows the original element if its position changes. Window waits include minimized, hidden, and other-Space windows. Windows can be targeted by `window_id`, `pid`, `app_id`, `app_name_or_bundle_identifier`, or `title`/`window_title`.
 
 ## Safety and Focus Discipline
 
@@ -110,7 +110,7 @@ Over HTTP, requests require `Authorization: Bearer <token>`, pass a strict `Host
 - Shared tool names, parameter names, `ToolAnnotations`, `OBSERVE_AFTER`, semantic selectors, `delivery` modes, `get_tree_page`, `diff_against`, `max_tree_bytes` spill, and HTTP security contract match `computer-use-linux`.
 - Coordinates on macOS are logical screen points (not screenshot pixels); `x` in an image maps to `bounds.x + x / scale` on screen.
 - `screenshot` defaults to JPEG (`quality: 80`, `max_bytes: 2097152`) unless `format: "png"` is set, and raises a window only with `raise_window: true`.
-- `press_key` resolves keys against the active macOS keyboard layout (cached per `TISInputSource`).
+- `press_key` resolves keys against the active macOS keyboard layout (cached per `TISInputSource`). A digit with `cmd`, `ctrl`, or `option` sends the number key without adding Shift, even when typing that digit normally requires Shift.
 - Browsers and Electron apps automatically receive `AXManualAccessibility` and `AXEnhancedUserInterface`.
 
 ## Build

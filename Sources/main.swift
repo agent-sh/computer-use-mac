@@ -146,21 +146,9 @@ func resolveElement(
         let preferredShot = window.flatMap { desk.store.getForWindow($0)?.id }
         resolved = try desk.resolve(snapshotID: preferredShot, elementIndex: elemIdx, objectRef: effectiveRef, selector: sel)
     } else if let sel {
-        // Semantic-only selector without snapshot_id: use cached snapshot for window (or focused window) if present, else capture fresh.
-        let cachedID: String?
-        if let window {
-            cachedID = desk.store.getForWindow(window)?.id
-        } else if let fw = desk.focus().window {
-            cachedID = desk.store.getForWindow(fw)?.id
-        } else {
-            cachedID = desk.store.latestID
-        }
-        if let cachedID, let hit = try? desk.resolve(snapshotID: cachedID, selector: sel) {
-            resolved = hit
-        } else {
-            let (_, freshSnap) = try desk.state(window, visibleOnly: false, fullText: false)
-            resolved = try desk.resolve(snapshotID: freshSnap.id, selector: sel)
-        }
+        // A selector without an explicit snapshot describes the live interface.
+        let (_, fresh) = try desk.state(window)
+        resolved = try desk.resolve(snapshotID: fresh.id, selector: sel)
     } else {
         return nil
     }
@@ -305,6 +293,7 @@ func observeAfter(
     viaHTTP: Bool = false
 ) -> (J, [J]) {
     var out = result
+    if let window { out["window_id"] = window }
     var images = existingImages
 
     let wantTree = isTrue(a["include_tree"]) || ((a["diff_against"] as? String)?.isEmpty == false)
@@ -331,6 +320,7 @@ func observeAfter(
                 diffAgainst: a["diff_against"] as? String
             )
             freshSnap = snap
+            out["window_id"] = snap.windowID
             out["snapshot_id"] = snap.id
             if let diff = treeFacts["diff"] { out["diff"] = diff }
             if let tree = treeFacts["accessibility_tree"] { out["accessibility_tree"] = tree }
@@ -637,7 +627,18 @@ let baseTools: [Tool] = [
             do { return try target(a) }
             catch let e as Refused where e.why.hasPrefix("No window matches") { return nil }
         }
-        let resolvedWinID = try pollWindow()
+        let elementWait = cond == .element || cond == .elementGone
+        let initialWindow = try hasWinFilter ? pollWindow() : nil
+        var indexedElement: AXUIElement?
+        let resolvedWinID: Int?
+        if elementWait, int(a, "element_index") != nil {
+            if hasWinFilter && initialWindow == nil { throw Refused("No window matches the requested target.") }
+            guard let indexed = try resolveElement(a, window: initialWindow) else { throw Refused("Unknown element_index.") }
+            indexedElement = indexed.element
+            resolvedWinID = indexed.snapshot.windowID
+        } else {
+            resolvedWinID = hasWinFilter ? initialWindow : desk.focus().window
+        }
         let resolvedPID = resolvedWinID.flatMap { try? desk.find($0).pid }
 
         func value(_ e: AXUIElement) -> String? {
@@ -686,14 +687,8 @@ let baseTools: [Tool] = [
             )
         }
 
-        func lookupRef(_ ref: String, in snap: Snapshot) -> Int? {
-            if let idx = snap.objectRefs[ref] { return idx }
-            for (i, node) in snap.nodes.enumerated() {
-                if (node["object_ref"] as? String) == ref || (node["element_identifier"] as? String) == ref {
-                    return (node["index"] as? NSNumber)?.intValue ?? i
-                }
-            }
-            return nil
+        if elementWait, indexedElement == nil, sel == nil, refIdent == nil {
+            throw Refused("An element wait requires element_index, role, name, text, states, object_ref, or element_identifier.")
         }
 
         let waited = try waiter.wait(
@@ -705,19 +700,16 @@ let baseTools: [Tool] = [
             stopped: { inbox.stopped }
         ) {
             switch cond {
-            case .window:
-                guard let wid = try pollWindow(),
-                      let w = desk.windows().first(where: { $0["window_id"] as? Int == wid }) else { return nil }
-                return ["window": w, "window_id": wid]
-
-            case .windowGone:
-                if let explicitID = int(a, "window_id") {
-                    let stillOpen = desk.windows().contains(where: { $0["window_id"] as? Int == explicitID })
-                    return stillOpen ? nil : ["gone": true, "window_id": explicitID]
+            case .window, .windowGone:
+                let match = try windowForWait(a, focused: desk.focus().window, windows: desk.windows(includeHidden:))
+                if cond == .windowGone {
+                    guard match == nil else { return nil }
+                    var result: J = ["gone": true]
+                    if let id = int(a, "window_id") { result["window_id"] = id }
+                    return result
                 }
-                let wid = try pollWindow()
-                if wid == nil { return ["gone": true] }
-                return nil
+                guard let match, let wid = match["window_id"] as? Int else { return nil }
+                return ["window": match, "window_id": wid]
 
             case .focused:
                 let fw = desk.focusedWindow()
@@ -737,55 +729,22 @@ let baseTools: [Tool] = [
                 }
                 return ["window": winDict, "window_id": fWid]
 
-            case .element:
-                guard sel != nil || refIdent != nil else {
-                    throw Refused("condition 'element' requires role, name, text, states, object_ref, or element_identifier.")
+            case .element, .elementGone:
+                guard let wid = try indexedElement == nil ? pollWindow() : resolvedWinID,
+                      let (facts, snap) = try? desk.state(wid, visibleOnly: pollVisibleOnly, recordInStore: false) else { return nil }
+                let idx = SnapshotStore.waitMatch(in: snap, element: indexedElement, ref: refIdent, selector: sel)
+                var res: J = ["window_id": wid]
+                if cond == .elementGone {
+                    guard idx == nil, !isTrue(facts["accessibility_tree_truncated"]), !snap.nodes.isEmpty else { return nil }
+                    res["gone"] = true
+                } else {
+                    guard let idx, snap.nodes.indices.contains(idx) else { return nil }
+                    res["element"] = snap.nodes[idx]
+                    res["element_index"] = idx
                 }
-                guard let wid = try pollWindow() else { return nil }
-                guard let (_, snap) = try? desk.state(wid, visibleOnly: pollVisibleOnly, recordInStore: false) else { return nil }
-                if let refIdent, let idx = lookupRef(refIdent, in: snap), snap.nodes.indices.contains(idx) {
-                    let saved = recordMatched(snap)
-                    var res: J = ["element": saved.nodes[idx], "element_index": idx, "window_id": saved.windowID]
-                    if !saved.id.isEmpty { res["snapshot_id"] = saved.id }
-                    return res
-                }
-                if let sel {
-                    let hits = SnapshotStore.matchNodes(snap.nodes, selector: sel)
-                    if let idx = hits.first, snap.nodes.indices.contains(idx) {
-                        let saved = recordMatched(snap)
-                        var res: J = ["element": saved.nodes[idx], "element_index": idx, "window_id": saved.windowID]
-                        if !saved.id.isEmpty { res["snapshot_id"] = saved.id }
-                        return res
-                    }
-                }
-                return nil
-
-            case .elementGone:
-                guard sel != nil || refIdent != nil else {
-                    throw Refused("condition 'element_gone' requires role, name, text, states, object_ref, or element_identifier.")
-                }
-                guard let wid = try pollWindow() else { return nil }
-                guard let (facts, snap) = try? desk.state(wid, visibleOnly: pollVisibleOnly, recordInStore: false),
-                      !isTrue(facts["accessibility_tree_truncated"]), !snap.nodes.isEmpty else { return nil }
-                if let refIdent {
-                    if lookupRef(refIdent, in: snap) == nil {
-                        let saved = recordMatched(snap)
-                        var res: J = ["gone": true, "window_id": saved.windowID]
-                        if !saved.id.isEmpty { res["snapshot_id"] = saved.id }
-                        return res
-                    }
-                    return nil
-                }
-                if let sel {
-                    let hits = SnapshotStore.matchNodes(snap.nodes, selector: sel)
-                    if hits.isEmpty {
-                        let saved = recordMatched(snap)
-                        var res: J = ["gone": true, "window_id": saved.windowID]
-                        if !saved.id.isEmpty { res["snapshot_id"] = saved.id }
-                        return res
-                    }
-                }
-                return nil
+                let saved = recordMatched(snap)
+                if !saved.id.isEmpty { res["snapshot_id"] = saved.id }
+                return res
 
             case .text:
                 guard let needle = wantText else {
@@ -1147,9 +1106,7 @@ let baseTools: [Tool] = [
             let win = try desk.find(window)
             let p: CGPoint
             if let r = resolved {
-                let f = Desk.frame(r.element)
-                guard f.width > 0, f.height > 0 else { throw Refused("The element has no visible bounds.") }
-                p = CGPoint(x: f.midX, y: f.midY)
+                p = try desk.center(r.snapshot, r.index).place
             } else if let coord = try point(a, window) {
                 p = coord
             } else {
@@ -1251,14 +1208,8 @@ let baseTools: [Tool] = [
 
         let from: CGPoint
         if let se = startElem {
-            if background {
-                let f = Desk.frame(se.element)
-                guard f.width > 0, f.height > 0 else { throw Refused("The start element has no visible bounds.") }
-                from = CGPoint(x: f.midX, y: f.midY)
-            } else {
-                try hold(window)
-                from = try desk.center(se.snapshot, se.index).place
-            }
+            if !background { try hold(window) }
+            from = try desk.center(se.snapshot, se.index).place
         } else {
             let p = try validPoint(num(a, "start_x")!, num(a, "start_y")!, xName: "start_x", yName: "start_y")
             from = try corner.map { try validPoint($0.x + p.x, $0.y + p.y, xName: "start_x", yName: "start_y") } ?? p
@@ -1266,14 +1217,8 @@ let baseTools: [Tool] = [
 
         let to: CGPoint
         if let ee = endElem {
-            if background {
-                let f = Desk.frame(ee.element)
-                guard f.width > 0, f.height > 0 else { throw Refused("The end element has no visible bounds.") }
-                to = CGPoint(x: f.midX, y: f.midY)
-            } else {
-                try hold(window)
-                to = try desk.center(ee.snapshot, ee.index).place
-            }
+            if !background { try hold(window) }
+            to = try desk.center(ee.snapshot, ee.index).place
         } else {
             let p = try validPoint(num(a, "end_x")!, num(a, "end_y")!, xName: "end_x", yName: "end_y")
             to = try corner.map { try validPoint($0.x + p.x, $0.y + p.y, xName: "end_x", yName: "end_y") } ?? p
@@ -1344,14 +1289,8 @@ let baseTools: [Tool] = [
 
         let place: CGPoint?
         if let r = resolved {
-            if background {
-                let f = Desk.frame(r.element)
-                guard f.width > 0, f.height > 0 else { throw Refused("The element has no visible bounds.") }
-                place = CGPoint(x: f.midX, y: f.midY)
-            } else {
-                try hold(window)
-                place = try desk.center(r.snapshot, r.index).place
-            }
+            if !background { try hold(window) }
+            place = try desk.center(r.snapshot, r.index).place
         } else {
             place = try point(a, window) ?? window.map { try desk.middle($0) } ?? CGEvent(source: nil)?.location
         }
@@ -1619,7 +1558,7 @@ let baseTools: [Tool] = [
         let (got, images) = try batch(a, pause: inbox.pause, stopped: { inbox.stopped }, run: {
             call(["name": $0, "arguments": $1], viaHTTP: viaHTTP, nested: true)
         })
-        let winID = (got["snapshot_id"] as? String).flatMap { desk.store.get($0)?.windowID }
+        let winID = got["window_id"] as? Int ?? (got["snapshot_id"] as? String).flatMap { desk.store.get($0)?.windowID }
         return observeAfter(a, window: winID, result: got, existingImages: images, viaHTTP: viaHTTP)
     },
 ]
