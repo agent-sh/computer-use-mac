@@ -34,6 +34,7 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         pictures()
         batches()
         answers()
+        auditRegressions()
         if failed { exit(1) }
     }
 
@@ -46,6 +47,14 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(bad(#"{"button":"side"}"#) == "button must be left, right.", "an unknown choice is refused")
         expect(bad(#"{"z":1}"#) == "Unknown argument: z.", "an unknown argument is refused")
         expect(bad("{}", needs: ["s"]) == "s is missing.", "a missing argument is named")
+        expect(bad(#"{"x":1e308}"#) != nil, "overflow-prone numbers are refused")
+        let pidSchema: J = ["pid": ["type": "integer"]]
+        expect(wrong(["pid": Int(Int32.max) + 1], props: pidSchema, needs: []) != nil, "out-of-range PID is rejected before dispatch")
+        expect(wrong(["pid": 42], props: pidSchema, needs: []) == nil, "ordinary PID passes")
+        expect(why { try validateClickCount(1) } == nil && why { try validateClickCount(10) } == nil, "click_count 1..10 is accepted")
+        expect(why { try validateClickCount(0) } != nil && why { try validateClickCount(-1) } != nil && why { try validateClickCount(11) } != nil, "click_count outside 1..10 is refused")
+        expect(why { try validPoint(-30000, 1_000_000) } == nil, "realistic screen coordinates pass")
+        expect(why { try validPoint(-1e308, 0) } != nil && why { try validPoint(1_000_001, 0) } != nil && why { try validPoint(Double.nan, 0) } != nil && why { try validPoint(Double.infinity, 0) } != nil, "extreme or non-finite coordinates are refused")
     }
 
     static func windows() {
@@ -102,6 +111,38 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         func refused(_ hidden: String, _ places: CGPoint...) -> Bool { why { try avoid(hidden, at: places) { mine.contains($0) ? "com.example.Own" : nil } }?.contains("Nothing was sent") == true }
         expect(refused("com.example.Own", at) && refused("com.example.Own", beside, at), "the pointer does not go where the hidden app has a window, nor drag there")
         expect(!refused("com.example.Own", beside) && !refused("com.example.Other", at) && !refused("", at), "it goes everywhere else")
+
+        // CU-019: verifyHit for window-targeted pointer clicks
+        let targetFrame = CGRect(x: 100, y: 100, width: 600, height: 400)
+        let directHit = Hit(windowID: 50, pid: 10, bundle: "com.example.App", layer: 0, bounds: targetFrame)
+        let menuHit = Hit(windowID: 51, pid: 10, bundle: "com.example.App", layer: 101, bounds: CGRect(x: 100, y: 24, width: 200, height: 300))
+        let popoverHit = Hit(windowID: 52, pid: 10, bundle: "com.example.App", layer: 3, bounds: CGRect(x: 50, y: 50, width: 100, height: 100))
+        let sheetHit = Hit(windowID: 53, pid: 10, bundle: "com.example.App", layer: 0, bounds: CGRect(x: 200, y: 150, width: 300, height: 200))
+        let distantSameApp = Hit(windowID: 54, pid: 10, bundle: "com.example.App", layer: 0, bounds: CGRect(x: 900, y: 100, width: 300, height: 200))
+        let otherApp = Hit(windowID: 60, pid: 99, bundle: "com.apple.notificationcenterui", layer: 20, bounds: CGRect(x: 500, y: 100, width: 300, height: 80))
+        expect(why { try verifyHit([at], targetWindow: 50, targetPID: 10, targetFrame: targetFrame) { _ in directHit } } == nil, "hitting the target window is allowed")
+        expect(why { try verifyHit([at], targetWindow: 50, targetPID: 10, targetFrame: targetFrame) { _ in menuHit } } == nil, "hitting a same-PID menu overlay is allowed")
+        expect(why { try verifyHit([at], targetWindow: 50, targetPID: 10, targetFrame: targetFrame) { _ in popoverHit } } == nil, "hitting a same-PID layer-3 popover is allowed")
+        expect(why { try verifyHit([at], targetWindow: 50, targetPID: 10, targetFrame: targetFrame) { _ in sheetHit } } == nil, "hitting an intersecting same-PID sheet is allowed")
+        expect(why { try verifyHit([at], targetWindow: 50, targetPID: 10, targetFrame: targetFrame) { _ in distantSameApp } }?.contains("Nothing was sent") == true, "hitting an unrelated distant window of the same app is refused")
+        expect(why { try verifyHit([at], targetWindow: 50, targetPID: 10, targetFrame: targetFrame) { _ in otherApp } }?.contains("Nothing was sent") == true, "hitting an occluding other-app window is refused")
+        expect(why { try verifyHit([at], targetWindow: 50, targetPID: 10, targetFrame: targetFrame) { _ in nil } }?.contains("Nothing was sent") == true, "hitting empty space outside the target window is refused")
+
+        // CU-002, CU-003, CU-011: password managers, allowedInSecret, Chromium bundles
+        for pm in ["com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "org.keepassxc.keepassxc", "com.apple.keychainaccess", "com.apple.Passwords", "com.apple.SecurityAgent"] {
+            expect(isPasswordManager(pm), "password manager denied: \(pm)")
+        }
+        expect(!isPasswordManager("com.apple.Safari") && !isPasswordManager(""), "regular apps are not password managers")
+        for okKey in ["escape", "Escape", "esc", "tab", "Tab", "shift+tab", "Shift+Tab"] {
+            expect(allowedInSecret(key: okKey), "safe exit key allowed in secret field: \(okKey)")
+        }
+        for badKey in ["a", "A", "1", "space", "return", "enter", "cmd+v", "cmd+shift+v", "cmd+option+shift+v", "cmd+alt+shift+v", "ctrl+v", "cmd+tab", "cmd+a", "+"] {
+            expect(!allowedInSecret(key: badKey), "typing/paste key refused in secret field: \(badKey)")
+        }
+        for cb in ["com.google.Chrome", "com.google.Chrome.canary", "com.google.Chrome.beta", "org.chromium.Chromium", "com.brave.Browser", "com.brave.Browser.beta", "com.microsoft.edgemac", "com.microsoft.edgemac.Dev", "company.thebrowser.Browser", "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "ai.perplexity.comet", "com.openai.atlas", "com.github.Electron"] {
+            expect(isChromiumBundle(cb) && isBrowserBundle(cb), "chromium bundle recognized: \(cb)")
+        }
+        expect(!isChromiumBundle("com.apple.Safari") && isBrowserBundle("com.apple.Safari") && isBrowserBundle("org.mozilla.firefox"), "non-chromium browsers recognized")
     }
 
     static func screens() {
@@ -123,6 +164,9 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(why { try texts.replace(5, with: "") } == nil && why { try texts.replace(5, with: "a") } != nil, "emptying it is allowed, which by itself changes nothing")
         texts.replaced(5)
         expect(why { try texts.replace(5, with: "a") } == nil, "and once that was read back, so is any other text")
+        let tailMeta = texts.showTail(8, tail: String(repeating: "z", count: 2000), total: 50_000)
+        expect(isTrue(tailMeta["truncated"]) && tailMeta["character_count"] as? Int == 50_000, "tail read marks huge text truncated")
+        expect(why { try texts.replace(8, with: "new") }?.contains("Nothing was set") == true, "and refuses replacing a tail-read field")
         expect(nameText("Send").keys.sorted() == ["name"] && isTrue(nameText(value)["name_truncated"]) && (nameText(value)["name"] as? String)?.count == 200, "a long name says that it is cut too")
         expect(nameText(value, full: true)["name"] as? String == value && nameText(value, full: true)["name_truncated"] == nil, "and comes whole when asked for")
     }
@@ -210,14 +254,22 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
     }
 
     static func pictures() {
-        func shown(_ id: Int, _ layer: Int, _ x: Double, _ y: Double, _ width: Double, _ height: Double, pid: Int = 1) -> J {
-            [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowBounds as String: ["X": x, "Y": y, "Width": width, "Height": height]]
+        func shown(_ id: Int, _ layer: Int, _ x: Double, _ y: Double, _ width: Double, _ height: Double, pid: Int = 1, alpha: Double = 1) -> J {
+            [kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowAlpha as String: alpha,
+             kCGWindowBounds as String: ["X": x, "Y": y, "Width": width, "Height": height]]
         }
         let frame = CGRect(x: 100, y: 100, width: 600, height: 400), it = shown(5, 0, 100, 100, 600, 400)
         func area(_ list: J...) -> CGRect { pictured(frame, id: 5, pid: 1, in: list) }
         expect(area(shown(8, 0, 0, 0, 900, 900, pid: 2), it) == frame, "a picture of a window leaves other apps out")
         expect(area(shown(7, 101, 650, 450, 100, 200), shown(6, 0, 200, 300, 400, 250), it) == CGRect(x: 100, y: 100, width: 650, height: 550), "its sheets and open menus come along")
         expect(area(it, shown(4, 0, 60, 60, 600, 400)) == frame, "another window of the app behind it does not")
+        // CU-008 regressions
+        expect(area(shown(7, 101, 0, 0, 900, 900)) == frame, "missing target id bails immediately")
+        expect(area(shown(9, 3, 0, 0, 400, 300, alpha: 0), it) == frame, "alpha==0 layer-3 helper window is ignored")
+        expect(area(shown(10, 3, 0, 0, 0, 0), shown(11, 3, 0, 0, 1, 1), it) == frame, "0x0 and 1x1 tiny windows are ignored")
+        expect(area(shown(12, 3, Double.nan, 0, 100, 100), shown(13, 3, 0, Double.infinity, 100, 100), it) == frame, "non-finite window bounds are ignored")
+        expect(area(shown(14, 3, 0, 0, 50, 50), it) == frame, "unrelated distant floating layer-3 window (PiP/HUD) is not unioned")
+        expect(area(shown(15, 3, 200, 504, 200, 120), it) == CGRect(x: 100, y: 100, width: 600, height: 524), "adjacent layer-3 popover is unioned")
     }
 
     static func batches() {
@@ -259,6 +311,15 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         for s in [#"{"steps":[]}"#, #"{"steps":[1]}"#, #"{"steps":[{"tool":"click"},{"tool":"click","args":"x"}]}"#] {
             expect(why { try batch(json(s), pause: { _ in }, run: tool) } != nil && ran.isEmpty, "malformed steps run nothing: \(s)")
         }
+        // CU-020 regressions: NSNull in auto_snapshot_id, rolling 2-image cap, cancelled final sleep_ms
+        (got, _) = go(#"{"steps":[{"tool":"get_app_state"},{"tool":"list_windows","args":{"element_index":null}},{"tool":"click","args":{"element_index":2,"snapshot_id":null}}]}"#)
+        expect(ran == ["get_app_state", "list_windows", "click1"], "NSNull element_index does not inject snapshot_id, while NSNull snapshot_id gets latest")
+        var cancelledSleep = false
+        let (sleepRes, _) = try! batch(json(#"{"steps":[{"sleep_ms":1000}]}"#), pause: { _ in cancelledSleep = true }, stopped: { cancelledSleep }, run: tool)
+        let sleepStep = (sleepRes["results"] as! [J])[0]
+        expect(sleepRes["ok"] as? Bool == false && sleepStep["ok"] as? Bool == false, "cancelled final sleep_ms step marks ok false")
+        (got, images) = go(#"{"steps":[{"tool":"get_app_state"},{"tool":"get_app_state"},{"tool":"get_app_state"},{"tool":"get_app_state"},{"tool":"get_app_state"}]}"#)
+        expect(images.map { $0["data"] as! String } == ["4", "5"], "rolling 2-image cap keeps only the last two images")
     }
 
     static func answers() {
@@ -285,5 +346,89 @@ func json(_ s: String) -> J { try! JSONSerialization.jsonObject(with: Data(s.utf
         expect(error(#"{"id":7,"method":"#)?["id"] is NSNull && error("hello")?["id"] is NSNull, "a line that has no id to be found gets none")
         expect(["[]", #"[{"id":7,"method":"ping"}]"#, "7"].allSatisfy { (unread($0)?["error"] as? J)?["code"] as? Int == -32600 && unread($0)?["id"] is NSNull }, "JSON that is not one request is told so")
         expect(unread(#"{"method":"notifications/cancelled","params":{"reason":"\ud83d"}}"#) == nil && unread(" ") == nil, "a notification and an empty line get no answer")
+    }
+
+    static func auditRegressions() {
+        // SEC-001: parser differential on duplicate/leading '+' and cmd+alt+shift+esc
+        for chord in ["cmd++ctrl+q", "+cmd+shift+q", "cmd++shift+alt+q", "cmd++alt+esc", "cmd+alt+shift+esc"] {
+            expect(isDangerousSystemChord(chord), "SEC-001: dangerous system chord blocked: \(chord)")
+        }
+
+        // SEC-006: case-insensitive COMPUTER_USE_MAC_HIDE in leading, taken, avoid
+        let safari: App = (10, "Safari", "com.apple.Safari")
+        let notes: App = (11, "Notes", "com.apple.Notes")
+        expect(leading(safari, before: notes, hidden: "com.apple.safari")?.pid == 11, "SEC-006: leading compares hidden case-insensitively")
+        expect(taken(front: "com.apple.Safari", keys: nil, hidden: "com.apple.safari"), "SEC-006: taken compares front case-insensitively")
+        expect(taken(front: nil, keys: "com.apple.Safari", hidden: "COM.APPLE.SAFARI"), "SEC-006: taken compares keys case-insensitively")
+        expect(why { try avoid("com.apple.safari", at: [CGPoint(x: 10, y: 10)], owner: { _ in "com.apple.Safari" }) } != nil, "SEC-006: avoid compares owner case-insensitively")
+
+        // F06: verifyHit allows global menu bar and XPC Open/Save panels while blocking other apps
+        let targetFrame = CGRect(x: 100, y: 100, width: 400, height: 300)
+        let menuBarHit = Hit(windowID: 1, pid: 1, bundle: "", layer: Int(CGWindowLevelForKey(.mainMenuWindow)), bounds: CGRect(x: 0, y: 0, width: 1440, height: 24), ownerName: "Window Server")
+        let xpcPanelHit = Hit(windowID: 2, pid: 888, bundle: "com.apple.appkit.xpc.openAndSavePanelService", layer: 0, bounds: CGRect(x: 150, y: 150, width: 300, height: 200))
+        expect(why { try verifyHit([CGPoint(x: 120, y: 12)], targetWindow: 50, targetPID: 10, targetFrame: targetFrame) { _ in menuBarHit } } == nil, "F06: verifyHit allows focused app menu bar")
+        expect(why { try verifyHit([CGPoint(x: 200, y: 200)], targetWindow: 50, targetPID: 10, targetFrame: targetFrame) { _ in xpcPanelHit } } == nil, "F06: verifyHit allows XPC Open/Save panel")
+
+        // AUDIT-004: nested object schema validation in wrong()
+        let rectSchema: J = [
+            "type": "object",
+            "properties": ["x": ["type": "number"], "y": ["type": "number"], "width": ["type": "number"], "height": ["type": "number"]] as J,
+            "required": ["x", "y", "width", "height"],
+            "additionalProperties": false,
+        ]
+        let rectProps: J = ["region": rectSchema]
+        expect(wrong(json(#"{"region":{"x":1,"y":2,"width":10,"height":20}}"#), props: rectProps, needs: []) == nil, "AUDIT-004: valid nested rect passes")
+        expect(wrong(json(#"{"region":{"x":true,"y":2,"width":10,"height":20}}"#), props: rectProps, needs: []) != nil, "AUDIT-004: boolean in nested rect rejected")
+        expect(wrong(json(#"{"region":{"x":1,"y":2,"width":10,"height":20,"extra":5}}"#), props: rectProps, needs: []) != nil, "AUDIT-004: extra key in nested rect rejected")
+        expect(wrong(json(#"{"region":{"x":1,"y":2,"width":10}}"#), props: rectProps, needs: []) != nil, "AUDIT-004: missing required key in nested rect rejected")
+
+        // CANCEL-01 / CANCEL-03 / SEC-020: Inbox cancellation semantics
+        do {
+            let box = Inbox()
+            // Escape while idle must NOT poison future calls.
+            box.cancelRunning()
+            expect(!box.stopped, "CANCEL-01: cancelRunning while idle does not poison Inbox.stopped")
+
+            // Stdio call interrupted by Escape still returns true from ended() so reply is not dropped.
+            box.put(#"{"jsonrpc":"2.0","id":42,"method":"tools/call"}"#)
+            expect(box.next() != nil, "CANCEL-01: stdio next() dequeues call")
+            var woke = false
+            box.onCancel = { woke = true }
+            box.cancelRunning()
+            expect(box.stopped && woke, "CANCEL-01: cancelRunning stops active stdio call and invokes onCancel")
+            expect(box.ended() == true, "CANCEL-01: indicator cancelRunning does NOT suppress stdio JSON-RPC response")
+            expect(!box.stopped, "CANCEL-01: ended() resets stopped state")
+
+            // HTTP external call lifecycle + Escape cancel does not brick next HTTP call.
+            expect(box.beginExternalCall(id: 100 as NSNumber), "CANCEL-01: HTTP beginExternalCall succeeds")
+            box.cancelRunning()
+            expect(box.stopped, "CANCEL-01: cancelRunning interrupts active HTTP call")
+            _ = box.endExternalCall()
+            expect(!box.stopped, "CANCEL-01: endExternalCall clears stopped so subsequent HTTP calls work")
+
+            // HTTP notifications/cancelled cancels active call and pre-queued call.
+            expect(box.beginExternalCall(id: 200 as NSNumber), "CANCEL-03: active HTTP call begins")
+            box.cancelRequest(200 as NSNumber)
+            expect(box.stopped, "CANCEL-03: cancelRequest interrupts active HTTP call")
+            expect(box.endExternalCall() == false, "CANCEL-03: client-cancelled HTTP call reports false")
+            box.cancelRequest(201 as NSNumber)
+            expect(box.beginExternalCall(id: 201 as NSNumber) == false, "CANCEL-03: pre-cancelled HTTP request id is immediately cancelled")
+            _ = box.endExternalCall()
+        }
+
+        // F22 / F17: batch auto_snapshot_id injects snapshot_id for object_ref, start_element_index, end_element_index
+        do {
+            var seenShots: [String] = []
+            let (_, _) = try! batch(
+                json(#"{"steps":[{"tool":"get_app_state"},{"tool":"click","args":{"object_ref":"w1:b[0]"}},{"tool":"drag","args":{"start_element_index":1,"end_element_index":2}}]}"#),
+                pause: { _ in },
+                run: { tool, args in
+                    if tool == "get_app_state" { return ["structuredContent": ["ok": true, "snapshot_id": "s9"] as J] }
+                    seenShots.append(args["snapshot_id"] as? String ?? "nil")
+                    return ["structuredContent": ["ok": true] as J]
+                }
+            )
+            expect(seenShots == ["s9", "s9"], "F22/F17: run_batch auto_snapshot_id injects for object_ref and drag element indices")
+        }
     }
 }

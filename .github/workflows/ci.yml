@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check toolchain
+        run: |
+          swiftc --version
+          python3 --version
+
+      - name: Native build
+        run: ./build.sh
+
+      - name: Universal build (arm64 + x86_64)
+        run: |
+          ./build.sh --universal
+          lipo -info build/computer-use-mac build/computer-use-mac-indicator
+
+      - name: Run Swift unit tests
+        run: tests/run.sh --unit-only
+
+      - name: Run JSON-RPC framing tests
+        run: python3 tests/lines.py build/computer-use-mac
+
+      - name: Run TCC-free self-test
+        run: scripts/selftest.sh build/computer-use-mac
+
+      - name: Run MCP schema and safety checks
+        run: python3 scripts/mcp_safety_check.py build/computer-use-mac

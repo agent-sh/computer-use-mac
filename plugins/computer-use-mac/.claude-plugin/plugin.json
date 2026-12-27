@@ -1,0 +1,15 @@
+{
+  "name": "computer-use-mac",
+  "version": "1.0.0",
+  "description": "Native zero-dependency macOS desktop observation and control via Accessibility, Apple Vision OCR, Set-of-Marks screenshots, AXObserver waits, and MCP/CLI.",
+  "author": {
+    "name": "agent-sh",
+    "url": "https://github.com/agent-sh"
+  },
+  "repository": "https://github.com/agent-sh/computer-use-mac",
+  "license": "MIT",
+  "skills": [
+    "./skills/computer-use-mac"
+  ],
+  "mcpServers": "./.mcp.json"
+}

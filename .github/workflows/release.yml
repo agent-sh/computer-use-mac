@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build universal binaries
+        run: |
+          ./build.sh --universal
+          lipo -info build/computer-use-mac build/computer-use-mac-indicator
+
+      - name: Run unit tests, self-test, and MCP safety checks
+        run: |
+          tests/run.sh --unit-only
+          python3 tests/lines.py build/computer-use-mac
+          scripts/selftest.sh build/computer-use-mac
+          python3 scripts/mcp_safety_check.py build/computer-use-mac
+
+      - name: Verify release tag matches binary version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          BIN_VERSION="$(python3 -c 'import json, subprocess; print(json.loads(subprocess.check_output(["build/computer-use-mac", "--version", "--json"], text=True))["version"])')"
+          if [ "$VERSION" != "$BIN_VERSION" ]; then
+            echo "FAIL git tag version ($VERSION) does not match binary version ($BIN_VERSION)" >&2
+            exit 1
+          fi
+          echo "ok   git tag v${VERSION} matches binary version ${BIN_VERSION}"
+
+      - name: Package release archive
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          STAGE="build/computer-use-mac-${VERSION}-macos-universal"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/skills/computer-use-mac"
+          cp build/computer-use-mac "$STAGE/"
+          cp build/computer-use-mac-indicator "$STAGE/"
+          cp README.md LICENSE "$STAGE/"
+          cp skills/computer-use-mac/SKILL.md "$STAGE/skills/computer-use-mac/"
+          tar -C build -czf "build/computer-use-mac-${VERSION}-macos-universal.tar.gz" "computer-use-mac-${VERSION}-macos-universal"
+          (cd build && shasum -a 256 "computer-use-mac-${VERSION}-macos-universal.tar.gz" > SHA256SUMS.txt)
+          cat build/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release create "${GITHUB_REF_NAME}" \
+            "build/computer-use-mac-${VERSION}-macos-universal.tar.gz" \
+            "build/SHA256SUMS.txt" \
+            --title "computer-use-mac ${GITHUB_REF_NAME}" \
+            --generate-notes

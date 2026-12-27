@@ -1,0 +1,19 @@
+{
+  "name": "computer-use-mac",
+  "owner": {
+    "name": "agent-sh",
+    "url": "https://github.com/agent-sh"
+  },
+  "plugins": [
+    {
+      "name": "computer-use-mac",
+      "source": "./plugins/computer-use-mac",
+      "description": "Native zero-dependency macOS desktop automation over MCP and --json CLI with Accessibility, Apple Vision OCR, Set-of-Marks, and AXObserver waits.",
+      "version": "1.0.0",
+      "category": "productivity"
+    }
+  ],
+  "metadata": {
+    "description": "macOS desktop observation and automation plugin for Claude Code and Codex."
+  }
+}

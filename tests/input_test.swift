@@ -111,6 +111,52 @@ let asked = Input.layout
         expect(!Input.key("cmd+nothing") && sent.isEmpty, "an unknown key sends nothing")
         expect(meaning("_", "US") == "_" && meaning("cmd+_", "US") == meaning("cmd+-", "US") && press("cmd+_", "US")?.flags.contains(.maskShift) == true, "the sign _ is shift and the key it is on")
         expect(press("page_down", "US") != nil && press("back_space", "US") != nil, "and a name may be written with one")
+
+        // CU-004: Tab sends kVK_Tab (48) and triggers onBoundary before next char
+        sent = []
+        var boundaries = 0
+        Input.type("a\tb\nc\t", onBoundary: { boundaries += 1 }) { _ in }
+        let downCodes = sent.filter { $0.type == .keyDown }.map { $0.getIntegerValueField(.keyboardEventKeycode) }
+        expect(downCodes.count == 6 && downCodes[1] == Int64(kVK_Tab) && downCodes[3] == Int64(kVK_Return) && downCodes[5] == Int64(kVK_Tab), "Tab sends kVK_Tab and Return sends kVK_Return in type()")
+        expect(boundaries == 2, "onBoundary fires after Return/Tab when more chars follow (not after trailing Tab)")
+
+        // CU-015: dead keys, single uppercase chars, empty layout Data
+        for deadLayout in ["German", "French", "Spanish"] where layouts[deadLayout] != nil {
+            let e = press("cmd+`", deadLayout)
+            expect(e != nil && gives(e!, deadLayout, dead: true) == "`", "dead-key shortcut cmd+` resolves on \(deadLayout) layout")
+        }
+        let upperA = press("A", "US"), upperZ = press("Z", "US"), cmdUpperA = press("Cmd+A", "US")
+        expect(upperA?.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_A) && upperA?.flags.contains(.maskShift) == true, "single uppercase A adds shift")
+        expect(upperZ?.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_Z) && upperZ?.flags.contains(.maskShift) == true, "single uppercase Z adds shift")
+        expect(cmdUpperA?.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_A) && cmdUpperA?.flags.contains(.maskCommand) == true && cmdUpperA?.flags.contains(.maskShift) == false, "Cmd+A keeps cmd without adding spurious shift")
+        expect(text(press("A", "Hebrew")) == "A" && press("A", "Hebrew")?.flags.contains(.maskShift) == true, "single uppercase A on Hebrew sends shift + A")
+        expect(press("RETURN", "US")?.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Return) && press("F15", "US")?.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_F15), "named keys stay case-insensitive and F13-F20 work")
+        Input.layout = { Data() }
+        sent = []
+        expect(Input.key("cmd+a") && sent.first?.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_A), "empty layout Data falls back cleanly without crashing")
+
+        // New primitives: modifier-click, hover, repeat/hold_ms, postToPid, layout cache invalidation
+        Input.layout = { layouts["US"]! }
+        sent = []
+        Input.click(p, "left", 1, modifiers: [.maskCommand, .maskShift])
+        expect(sent[1].flags.contains(.maskCommand) && sent[1].flags.contains(.maskShift), "modifier-click attaches modifier flags")
+        sent = []
+        Input.hover(p)
+        expect(kinds() == [.mouseMoved] && sent[0].location == p, "hover moves pointer without restoring")
+        sent = []
+        expect(Input.key("a", repeat: 3, holdMs: 5) && sent.filter { $0.type == .keyDown }.count == 3, "repeat sends 3 keydowns with holdMs")
+        var bgSent: [(pid_t, CGEventType)] = []
+        Input.postToPid = { bgSent.append(($0, $1.type)) }
+        sent = []
+        expect(Input.key("cmd+s", pid: 4242) && sent.isEmpty && bgSent.map(\.0) == [4242, 4242], "key with pid dispatches via postToPid")
+        bgSent = []
+        Input.click(p, "left", 1, pid: 4242)
+        expect(sent.isEmpty && bgSent.map(\.1) == [.leftMouseDown, .leftMouseUp], "click with pid dispatches via postToPid without borrowing cursor")
+        bgSent = []
+        Input.scroll(p, 0, 100, pid: 4242)
+        expect(sent.isEmpty && !bgSent.isEmpty && bgSent.allSatisfy { $0.0 == 4242 && $0.1 == .scrollWheel }, "scroll with pid dispatches via postToPid")
+        expect(Input.flags(for: ["cmd", "shift"]) == [.maskCommand, .maskShift] && Input.flags(for: ["bogus"]) == nil, "flags(for:) parses valid modifiers and rejects unknown ones")
+        Input.invalidateLayoutCache()
         if failed { exit(1) }
     }
 
@@ -170,5 +216,20 @@ let asked = Input.layout
         }
         CFRunLoopRunInMode(.defaultMode, 5, false)
         expect(here != nil && there == here, "the layout in use can be asked for on any thread")
+
+        // CANCEL-04: Input.key interrupts mid-hold on stopped() and still emits balanced keyUp
+        do {
+            let prevPost = Input.post
+            defer { Input.post = prevPost }
+            var events: [CGEventType] = []
+            Input.post = { events.append($0.type) }
+            var stopNow = false
+            let t0 = Date()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.03) { stopNow = true }
+            _ = Input.key("a", repeat: 20, holdMs: 2000, stopped: { stopNow })
+            let elapsed = Date().timeIntervalSince(t0)
+            expect(elapsed < 0.5 && events.count == 2 && events[0] == .keyDown && events[1] == .keyUp,
+                   "CANCEL-04: Input.key stops quickly on cancellation and emits balanced keyDown/keyUp (\(Int(elapsed * 1000))ms, events=\(events.count))")
+        }
     }
 }

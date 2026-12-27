@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "computer-use-mac": {
+      "command": "computer-use-mac",
+      "args": ["mcp"]
+    }
+  }
+}
